@@ -1,0 +1,13 @@
+numpy>=2.0
+pandas>=2.2
+scikit-learn>=1.5
+joblib>=1.4
+pyyaml>=6.0
+python-dotenv>=1.0
+streamlit>=1.40
+plotly>=5.20
+pytest>=8.0
+# LLM providers: install the one you use
+anthropic>=0.70
+openai>=1.50
+google-genai>=1.0

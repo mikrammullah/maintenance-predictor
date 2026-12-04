@@ -1,0 +1,112 @@
+{
+  "checks": [
+    {
+      "n": 1,
+      "name": "Split by machine, never by row",
+      "result": "0 engines shared",
+      "pass": true
+    },
+    {
+      "n": 2,
+      "name": "Beat naive baseline by 40%+",
+      "result": "model 11.3 vs baseline 41.9 RMSE (73% lower)",
+      "pass": true
+    },
+    {
+      "n": 3,
+      "name": "RUL RMSE <= 20 cycles (FD001 test)",
+      "result": "11.32 cycles (capped truth); 12.68 vs uncapped truth",
+      "pass": true
+    },
+    {
+      "n": 4,
+      "name": "Recall >= 85% for fails within 30",
+      "result": "87.3%",
+      "pass": true
+    },
+    {
+      "n": 5,
+      "name": "Precision >= 60% at same threshold",
+      "result": "87.1%",
+      "pass": true
+    },
+    {
+      "n": 6,
+      "name": "Median lead time >= 15 cycles",
+      "result": "28 cycles median over 20 engines; 0 missed, 0 alerted >60 cycles early",
+      "pass": true
+    },
+    {
+      "n": 7,
+      "name": "0 invented numbers in LLM explanations",
+      "result": "not run (needs API key)",
+      "pass": null
+    },
+    {
+      "n": 8,
+      "name": "Works with LLM_PROVIDER=none",
+      "result": "predictions + facts produced, LLM skipped",
+      "pass": true
+    },
+    {
+      "n": 9,
+      "name": "No secrets in repo files",
+      "result": "0 files flagged",
+      "pass": true
+    }
+  ],
+  "rmse": 11.31593101031141,
+  "rmse_uncapped": 12.684391693560471,
+  "baseline_rmse": 41.863663241472565,
+  "recall": 0.8734939759036144,
+  "precision": 0.8708708708708709,
+  "median_lead": 28.5,
+  "leads": [
+    24,
+    22,
+    18,
+    25,
+    34,
+    33,
+    29,
+    32,
+    29,
+    27,
+    27,
+    39,
+    32,
+    30,
+    29,
+    24,
+    26,
+    34,
+    27,
+    28
+  ],
+  "missed": 0,
+  "classifier_auc": 0.9987228764635476,
+  "anomaly_auc": 0.9875756551747572,
+  "threshold": 0.3436598147387415,
+  "llm": {
+    "status": "NOT RUN",
+    "detail": "run with --llm 50 and an API key"
+  },
+  "sensors": [
+    "setting_1",
+    "setting_2",
+    "s2",
+    "s3",
+    "s4",
+    "s7",
+    "s8",
+    "s9",
+    "s11",
+    "s12",
+    "s13",
+    "s14",
+    "s15",
+    "s17",
+    "s20",
+    "s21"
+  ]
+}

@@ -1,0 +1,15 @@
+# Column mapping for your own CSV. Copy this file and edit the names.
+# One row per machine per reading.
+name: Synthetic pump fleet
+machine_col: pump_id           # identifies the machine
+time_col: timestamp            # numeric step or a date/time; rows are sorted by it
+sensor_cols:                   # numeric sensor readings to use
+  - vibration_mm_s
+  - bearing_temp_c
+  - discharge_pressure_bar
+  - motor_current_a
+
+# Failure information. Set at most ONE of these. With none, you get anomaly detection only.
+failed_col: failed             # 1 on the row where the machine failed, else 0
+# run_to_failure: true         # every machine's last row is a failure
+# rul_col: remaining_life      # you already have remaining-life values
