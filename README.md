@@ -15,7 +15,7 @@ The LLM does not predict failures. A machine-learning model does. The LLM explai
 3. **Anomaly detector**: an Isolation Forest trained on healthy rows only. It works without any failure labels.
 4. **Failure model**: gradient-boosted trees (scikit-learn). One predicts remaining life (capped at 125 steps). The other gives the probability of failure within 30 steps. The alert threshold is picked on out-of-fold training data, never on test data.
 5. **LLM layer** (`mpredict/llm.py`): the LLM gets only the computed facts as JSON (probability, predicted remaining life, top sensor deviations). It returns a summary, likely reasons and checks to make. Every number in its reply is checked against those facts, and any number not found there is flagged as possibly invented. If the API fails, the rest still works.
-6. **Dashboard** (`app.py`): the fleet sorted by risk, a risk curve per machine, the sensor deviations, the AI explanation, and a CSV upload.
+6. **App** (`app.py`): an operator view (the fleet sorted by risk, a risk curve per machine, sensor deviations, the AI explanation, and an inspection log) and an admin setup page.
 
 ## Results (FD001, `python scripts/evaluate.py`)
 
@@ -53,28 +53,50 @@ pytest -q
 
 ### Choosing the AI provider
 
-Set these in `.env`. Never commit `.env`; it is already in `.gitignore`.
+An admin picks the provider on **Admin setup → AI provider**, or with environment variables in `.env`. Settings saved on the admin page take precedence.
 
-| `LLM_PROVIDER` | Key variable | Default model |
+| Provider | Key | Model |
 | --- | --- | --- |
-| `anthropic` (default) | `ANTHROPIC_API_KEY` | `claude-opus-5-5` (low effort; refusal fallback on) |
-| `openai` | `OPENAI_API_KEY` | none. Set `LLM_MODEL` from [OpenAI's models page](https://developers.openai.com/api/docs/models) |
-| `gemini` | `GEMINI_API_KEY` | `gemini-flash-latest` (Google's auto-updating alias) |
-| `none` | none | the AI is turned off; predictions still work |
+| Claude (Anthropic), the default | `ANTHROPIC_API_KEY` | `claude-opus-5-5` unless set (low effort; refusal fallback on) |
+| OpenAI | `OPENAI_API_KEY` | required. Use a current id from [OpenAI's models page](https://developers.openai.com/api/docs/models) |
+| Gemini (Google) | `GEMINI_API_KEY` | `gemini-flash-latest` unless set |
+| **Open-source / other**: any server that speaks OpenAI's chat-completions protocol | `LLM_API_KEY`, which local servers don't need | required, e.g. `llama3.1:8b` |
+| Off | none | predictions still work |
 
-`LLM_MODEL` overrides the default. To check that the AI never invents numbers (constraint 7), run `python scripts/evaluate.py --llm 50`. It makes 50 short API calls.
+The open-source option takes a server URL. Presets are included for Ollama (`http://localhost:11434/v1`), LM Studio, vLLM, OpenRouter, Groq and Together AI. Any other compatible server also works, such as llama.cpp's server. With a local model, machine data never leaves your network.
+
+The AI provider changes nothing about the predictions: the AI only explains the model's output. The invented-number check runs on every provider's reply, and the **Test the AI** button shows whether a provider passes it.
+
+**API keys** are typed into a password field and stored in `.secrets.env` (file mode 600, git-ignored). The page only shows whether a key is set, never its value. Real environment variables always win over the file. To check the AI never invents numbers (constraint 7), run `python scripts/evaluate.py --llm 50`, which makes 50 short API calls.
+
+![Admin AI provider settings](docs/admin_ai.png)
+
+## Two views: operators and admins
+
+**Operator view**: which machine is at risk, how soon, why (the AI explanation), and what to check. Each machine has a **Log an inspection** form: *fault found* (what was found and the action taken) or *false alarm*, with the inspector's name. Records are stored append-only in `data/site/feedback.db`. Recent inspections are passed to the AI as history.
+
+**Admin setup** (lock it with `ADMIN_PASSWORD`; this keeps operators out on a shared screen, but it is not real access control):
+
+- **Equipment and model**: equipment type, the time between readings, the training CSV and its column mapping, and an optional description per sensor. The AI is given the descriptions so it doesn't guess what `s7` measures.
+- **Failure-record gate**: failure prediction switches on only when the data holds at least *N* machines with a recorded failure (10 by default). Below that, the app runs anomaly detection only and says why. Faults confirmed by operators count towards *N*: each one becomes a failure label for its machine at that step, unless the machine already has a failure label.
+- **Warning horizon**: in rows, with the equivalent time shown. The model is trained for one horizon, so saving a change retrains it. If the settings and the model ever disagree, operators see an error and anomaly scores only, never wrong probabilities.
+- **Inspection records**: counts, the share of inspected alerts that were real faults, and a CSV export.
+
+A fault found at inspection is treated as the failure point. The model then learns to warn before an inspection would find the fault, which is earlier than a breakdown.
 
 ## Using your own data
+
+Use **Admin setup → Equipment and model** in the app. From the command line:
 
 1. Export a CSV with one row per machine per reading. Example: `examples/synthetic_pumps.csv` (invented data).
 2. Copy `config/example_pumps.yaml` and map your column names. Then say how failures are recorded:
    - `failed_col`: a column that is 1 on the row where the machine failed. Machines that never failed are treated as censored, not as healthy forever.
    - `run_to_failure: true`: every machine's last row is a failure.
    - `rul_col`: you already have remaining-life values.
-   - None of these: you get anomaly detection only, and the app says so.
-3. Train with `python scripts/train_custom.py --csv your.csv --config your.yaml --explain <machine_id>`. You can also use **Upload my CSV** in the dashboard.
+   - None of these: you get anomaly detection only.
+3. Train with `python scripts/train_custom.py --csv your.csv --config your.yaml --explain <machine_id>`.
 
-Remaining life is counted in rows, so readings must be evenly spaced. The 30-step horizon and the 125-step cap are set in `mpredict/models.py`. Tune them to your sampling rate and to how much warning you need.
+Remaining life is counted in rows, so readings must be evenly spaced.
 
 **Before trusting it on your data:** hold out whole machines, adapt `scripts/evaluate.py` to your data, and set the recall and precision targets from what a missed failure costs compared with an unneeded inspection.
 

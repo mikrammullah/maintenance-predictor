@@ -10,14 +10,33 @@ import json
 import os
 import re
 
-from dotenv import load_dotenv
+from .settings import KEY_VARS, SiteSettings, load_secrets
 
-load_dotenv()
+load_secrets()
 
 DEFAULT_MODELS = {
     "anthropic": "claude-opus-5-5",
     "gemini": "gemini-flash-latest",  # Google's auto-updating alias
     "openai": None,  # model names change often: set LLM_MODEL explicitly
+    "openai_compatible": None,  # whatever model the server hosts, e.g. llama3.1:8b on Ollama
+}
+
+# Base URLs for common servers that speak the OpenAI chat-completions protocol.
+# The admin can pick one or type any other URL.
+OPENAI_COMPATIBLE_PRESETS = {
+    "Ollama (local)": "http://localhost:11434/v1",
+    "LM Studio (local)": "http://localhost:1234/v1",
+    "vLLM (self-hosted)": "http://localhost:8000/v1",
+    "OpenRouter": "https://openrouter.ai/api/v1",
+    "Groq": "https://api.groq.com/openai/v1",
+    "Together AI": "https://api.together.xyz/v1",
+}
+PROVIDER_LABELS = {
+    "anthropic": "Claude (Anthropic)",
+    "openai": "OpenAI",
+    "gemini": "Gemini (Google)",
+    "openai_compatible": "Open-source / other (OpenAI-compatible server)",
+    "none": "Off (no AI explanations)",
 }
 
 SYSTEM_PROMPT = """You are a maintenance assistant for industrial equipment.
@@ -44,23 +63,42 @@ class LLMUnavailable(RuntimeError):
     pass
 
 
+def current_config() -> dict:
+    """Provider settings: the admin's site settings if saved, else environment variables."""
+    site = SiteSettings.load()
+    if site is not None:
+        return {"provider": (site.llm_provider or "none").lower(), "model": site.llm_model.strip(),
+                "base_url": site.llm_base_url.strip()}
+    return {"provider": os.getenv("LLM_PROVIDER", "anthropic").strip().lower() or "none",
+            "model": os.getenv("LLM_MODEL", "").strip(), "base_url": os.getenv("LLM_BASE_URL", "").strip()}
+
+
 def provider_name() -> str:
-    return os.getenv("LLM_PROVIDER", "anthropic").strip().lower() or "none"
+    return current_config()["provider"]
+
+
+_CFG: dict = {}  # config for the call in progress
 
 
 def _model(provider: str) -> str:
-    m = os.getenv("LLM_MODEL", "").strip() or DEFAULT_MODELS.get(provider)
+    m = _CFG.get("model") or DEFAULT_MODELS.get(provider)
     if not m:
-        raise LLMUnavailable(f"Set LLM_MODEL for provider '{provider}'.")
+        raise LLMUnavailable(f"Set a model name for provider '{provider}'.")
     return m
 
 
+def _key(provider: str) -> str:
+    """A key passed for this call only (e.g. the admin's 'Test' button), else the environment."""
+    return _CFG.get("api_key") or os.getenv(KEY_VARS[provider], "")
+
+
 def _call_anthropic(prompt: str) -> str:
-    if not os.getenv("ANTHROPIC_API_KEY") and not os.getenv("ANTHROPIC_AUTH_TOKEN"):
+    key = _key("anthropic")
+    if not key and not os.getenv("ANTHROPIC_AUTH_TOKEN"):
         raise LLMUnavailable("ANTHROPIC_API_KEY is not set.")
     import anthropic
 
-    client = anthropic.Anthropic()
+    client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
     resp = client.beta.messages.create(
         model=_model("anthropic"),
         max_tokens=16000,
@@ -77,21 +115,22 @@ def _call_anthropic(prompt: str) -> str:
 
 
 def _call_openai(prompt: str) -> str:
-    if not os.getenv("OPENAI_API_KEY"):
+    if not _key("openai"):
         raise LLMUnavailable("OPENAI_API_KEY is not set.")
     from openai import OpenAI
 
-    resp = OpenAI().responses.create(model=_model("openai"), instructions=SYSTEM_PROMPT, input=prompt)
+    resp = OpenAI(api_key=_key("openai")).responses.create(model=_model("openai"), instructions=SYSTEM_PROMPT, input=prompt)
     return resp.output_text.strip()
 
 
 def _call_gemini(prompt: str) -> str:
-    if not os.getenv("GEMINI_API_KEY") and not os.getenv("GOOGLE_API_KEY"):
+    key = _key("gemini") or os.getenv("GOOGLE_API_KEY", "")
+    if not key:
         raise LLMUnavailable("GEMINI_API_KEY is not set.")
     from google import genai
     from google.genai import types
 
-    client = genai.Client()
+    client = genai.Client(api_key=key)
     resp = client.models.generate_content(
         model=_model("gemini"),
         contents=prompt,
@@ -100,19 +139,46 @@ def _call_gemini(prompt: str) -> str:
     return (resp.text or "").strip()
 
 
-PROVIDERS = {"anthropic": _call_anthropic, "openai": _call_openai, "gemini": _call_gemini}
+def _call_openai_compatible(prompt: str) -> str:
+    """Any server that speaks OpenAI's chat-completions protocol: Ollama, vLLM, LM Studio,
+    llama.cpp server, OpenRouter, Groq, Together... Local servers usually need no key."""
+    base_url = _CFG.get("base_url")
+    if not base_url:
+        raise LLMUnavailable("Set the server URL (base URL) for the OpenAI-compatible provider.")
+    from openai import OpenAI
+
+    client = OpenAI(base_url=base_url, api_key=_key("openai_compatible") or "not-needed",
+                    timeout=120, max_retries=1)
+    resp = client.chat.completions.create(
+        model=_model("openai_compatible"),
+        messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
+    )
+    return (resp.choices[0].message.content or "").strip()
 
 
-def explain(facts: dict, provider: str | None = None) -> dict:
-    """Return {"text", "provider", "unsupported_numbers", "error"}. Never raises for LLM problems."""
-    provider = (provider or provider_name()).lower()
+PROVIDERS = {"anthropic": _call_anthropic, "openai": _call_openai, "gemini": _call_gemini,
+             "openai_compatible": _call_openai_compatible}
+
+
+def explain(facts: dict, provider: str | None = None, config: dict | None = None) -> dict:
+    """Return {"text", "provider", "unsupported_numbers", "error"}. Never raises for LLM problems.
+
+    The same invented-number check runs on every provider's reply.
+    """
+    cfg = dict(config or current_config())
+    if provider:
+        cfg["provider"] = provider
+    provider = (cfg.get("provider") or "none").lower()
+    _CFG.clear()
+    _CFG.update(cfg)
     result = {"provider": provider, "text": None, "unsupported_numbers": [], "error": None}
     if provider == "none":
         result["error"] = "LLM disabled (LLM_PROVIDER=none)."
         return result
     fn = PROVIDERS.get(provider)
     if fn is None:
-        result["error"] = f"Unknown LLM_PROVIDER '{provider}'. Use anthropic, openai, gemini or none."
+        result["error"] = (f"Unknown LLM_PROVIDER '{provider}'. Use anthropic, openai, gemini, "
+                           "openai_compatible or none.")
         return result
     prompt = "Facts:\n" + json.dumps(facts, indent=2, default=str)
     try:
@@ -121,8 +187,12 @@ def explain(facts: dict, provider: str | None = None) -> dict:
         result["error"] = str(e)
         return result
     except Exception as e:  # network, auth, rate limits: the predictor must keep working
-        result["error"] = f"{type(e).__name__}: {e}"
+        msg = f"{type(e).__name__}: {e}"
+        key = _key(provider) if provider in KEY_VARS else ""
+        result["error"] = msg.replace(key, "[key hidden]") if key else msg
         return result
+    finally:
+        _CFG.clear()
     result["text"] = text
     result["unsupported_numbers"] = unsupported_numbers(text, facts)
     return result
