@@ -1,0 +1,111 @@
+{
+  "schema_version": "1.0",
+  "name": "Sample fleet: 25 machines from the Azure predictive maintenance dataset",
+  "data_origin": "simulated",
+  "data_origin_note": "Microsoft generated this data to resemble real machines; it is not plant data. No values were filled in or synthesised by this build.",
+  "contains_synthesized_values": false,
+  "timestamp_timezone": "unknown (source has none); written with Z as a convention",
+  "sources": [
+    {
+      "name": "Microsoft Azure AI Predictive Maintenance Modelling Guide dataset",
+      "original_url": "https://azuremlsampleexperiments.blob.core.windows.net/datasets/",
+      "download_url": "https://raw.githubusercontent.com/ashishpatel26/Predictive_Maintenance_using_Machine-Learning_Microsoft_Casestudy/master/data/",
+      "license": "Not stated by Microsoft for the data files; the GitHub mirror has no LICENSE file. Treat as demo and testing data only, not for redistribution outside this project.",
+      "files": [
+        {
+          "name": "PdM_telemetry.csv",
+          "sha256": "e580dec49d9088a3657b11a6f1b5dc99641af360597d0a6f0ea001aed1bcca3b"
+        },
+        {
+          "name": "PdM_errors.csv",
+          "sha256": "585ce81fe71a71091f554045fd31de5fdfbda959150f2f76b26f8901c3b4e812"
+        },
+        {
+          "name": "PdM_maint.csv",
+          "sha256": "a1e853a87d4f94badf92597b8665e7059e432272e6c9a1006f8476466ac4c639"
+        },
+        {
+          "name": "PdM_failures.csv",
+          "sha256": "6715d70a5fdd71196be4c98bbc9075438869270a0893f0b3b3f945dbef9bc59f"
+        },
+        {
+          "name": "PdM_machines.csv",
+          "sha256": "711f25f2e88ebd77ba1633f347edb0fd8144bfd7a1ff1ba30fe245e7e04dafb0"
+        }
+      ]
+    }
+  ],
+  "selection": {
+    "rule": "Stratified by model in proportion to the 100 source machines; within each model, machines sorted by (failure count, source id) and evenly spaced positions taken (numpy linspace, rounded). Deterministic.",
+    "source_machine_ids": [
+      6,
+      10,
+      12,
+      13,
+      18,
+      19,
+      25,
+      31,
+      33,
+      35,
+      36,
+      54,
+      60,
+      72,
+      76,
+      77,
+      78,
+      79,
+      82,
+      83,
+      91,
+      93,
+      94,
+      98,
+      99
+    ]
+  },
+  "transformations": [
+    "columns renamed (volt->voltage, rotate->rotation)",
+    "machine ids AZ-<source id, 3 digits>",
+    "timestamps as ISO 8601 with Z",
+    "sensor values rounded to 4 decimals",
+    "failed = 1 on the telemetry row whose timestamp equals a failure record",
+    "maintenance.reason derived: failure_repair if same machine, time and component as a failure"
+  ],
+  "counts": {
+    "machines": 25,
+    "telemetry_rows": 219025,
+    "failure_records": 193,
+    "failure_moments": 179,
+    "machines_with_failures": 23,
+    "maintenance_records": 816,
+    "errors": 979
+  },
+  "files": [
+    {
+      "name": "telemetry.csv",
+      "sha256": "242674e6ebd1bf84c45d1da71df6755260217d6b0d3e4bced0bd457446fb4762"
+    },
+    {
+      "name": "machines.csv",
+      "sha256": "ae4c47b3a1094d3471a74968b0b613a763bf59180530ec1f06cddf8f49052370"
+    },
+    {
+      "name": "sensors.csv",
+      "sha256": "f2ca4ae74ff5e6f8d089d1668d8fd2dd4bff93ea9e41c784fbdcd46c3c4378f3"
+    },
+    {
+      "name": "failures.csv",
+      "sha256": "fe1468c99cf356b4e01cf96001c5ae60d1c23288101bbb2be0f208783c0d0c0a"
+    },
+    {
+      "name": "maintenance.csv",
+      "sha256": "af63c56ae2994f3ad4d5cf2267ed73462092075d2c45e6fb8ee63ec758b1c9b0"
+    },
+    {
+      "name": "errors.csv",
+      "sha256": "773117b64d8afaf608000eca506814a56fdf4baea9bf24b8d73782a4a00a84ea"
+    }
+  ]
+}
