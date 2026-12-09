@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Maintenance Predictor API",
-    "description": "Failure prediction, drift checks, gated retraining and AI explanations. Predictions come from the ML model; the AI only explains them. Send `X-API-Key` on every call except /health, from your server, never from a browser.",
+    "description": "Failure prediction, drift checks, gated retraining and AI explanations. Predictions come from the ML model; the AI only explains them. Send `X-API-Key` on every call except /health, from your server, never from a browser. Operator key: machines, alerts, change events. Admin key: everything.",
     "version": "1.0.0"
   },
   "paths": {
@@ -72,6 +72,69 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UploadResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/upload/package": {
+      "post": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Upload Package",
+        "description": "Upload a whole v1 package (docs/upload_format.md) in one call. It is validated first; any\nerror rejects the whole package (422) and nothing is saved.\n\n- telemetry.csv becomes the training data (or the latest readings). For training, the column\n  mapping is set from the package; for readings, the sensors must match the current mapping.\n- machines.csv sets machine types; sensors.csv sets sensor descriptions (with units).\n- failures.csv rows become past cases the AI can cite (WO-...). Failure labels come from the\n  `failed` column in telemetry.csv, which the validator checks against failures.csv.\n- maintenance.csv and errors.csv are not used yet.",
+        "operationId": "upload_package_upload_package_post",
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "purpose",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "readings",
+                "training"
+              ],
+              "type": "string",
+              "default": "training",
+              "title": "Purpose"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_package_upload_package_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageResult"
                 }
               }
             }
@@ -925,6 +988,22 @@
           "last_log"
         ],
         "title": "Alert"
+      },
+      "Body_upload_package_upload_package_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "Zip of an upload-format v1 package"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_package_upload_package_post"
       },
       "Body_upload_upload_post": {
         "properties": {
@@ -1994,6 +2073,103 @@
           "history"
         ],
         "title": "Models"
+      },
+      "PackageResult": {
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "readings",
+              "training"
+            ],
+            "title": "Purpose"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "machines": {
+            "type": "integer",
+            "title": "Machines"
+          },
+          "sensors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sensors"
+          },
+          "failures_in_file": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failures In File"
+          },
+          "machine_types_registered": {
+            "type": "integer",
+            "title": "Machine Types Registered"
+          },
+          "sensor_descriptions_set": {
+            "type": "integer",
+            "title": "Sensor Descriptions Set"
+          },
+          "past_cases_imported": {
+            "type": "integer",
+            "title": "Past Cases Imported",
+            "description": "failures.csv rows saved to AI memory as WO-... cases"
+          },
+          "data_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Origin",
+            "description": "From manifest.json: real or simulated"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "not_used": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Not Used",
+            "description": "Files in the package the app does not read yet"
+          },
+          "next_step": {
+            "type": "string",
+            "title": "Next Step"
+          }
+        },
+        "type": "object",
+        "required": [
+          "purpose",
+          "rows",
+          "machines",
+          "sensors",
+          "machine_types_registered",
+          "sensor_descriptions_set",
+          "past_cases_imported",
+          "data_origin",
+          "warnings",
+          "not_used",
+          "next_step"
+        ],
+        "title": "PackageResult"
       },
       "Point": {
         "properties": {

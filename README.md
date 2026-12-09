@@ -130,15 +130,17 @@ No drift alarm was raised on any untouched held-out engine. Shifts smaller than 
 
 `mpredict/api.py` serves everything the Streamlit app does over HTTP, so a UI built elsewhere (for example in Floot) can use it. Run it locally with `uvicorn mpredict.api:app --port 8000`, then open `http://localhost:8000/docs`. The spec is in [`docs/openapi.json`](docs/openapi.json); regenerate it with `python scripts/export_openapi.py`.
 
-- **Auth:** send `X-API-Key: <PREDICTOR_API_KEY>` on every call except `GET /health`. If the variable is not set, every call is refused. Call the API from the UI's **server side only**.
-- **One key, no roles:** the API cannot tell an operator from an admin, so the UI must keep operators off `/config`, `/models*` and `/registry/machines`.
+- **Auth:** send `X-API-Key` on every call except `GET /health`. Call the API from the UI's **server side only**.
+- **Two keys, two roles, enforced by the API:** `PREDICTOR_OPERATOR_KEY` can read machines and alerts, log inspections, ask for explanations, and log sensor changes. `PREDICTOR_ADMIN_KEY` can do all of that plus uploads, config, model versions, training jobs and machine types; the operator key gets 403 there. If the admin key is unset, or both keys are the same, every call is refused.
 - **AI keys are write-only:** `PUT /config` with `api_keys: {"ANTHROPIC_API_KEY": "..."}` stores a key (`null` removes it). Responses only say `secrets file`, `environment` or `not set`.
 - **Setup order:** `PUT /config` (column mapping in `data_spec`) → `POST /upload?purpose=training` → `POST /models/train` (runs in the background; poll `GET /jobs/{id}`) → `POST /models/{id}/promote` → `POST /upload` with the latest readings → `GET /machines`.
 - **Promote** moves a model one step: candidate → 14-day shadow run (or straight to live for the first model) → live. A model that failed a gate is refused (409), except the very first one with `override_failed_gates` and a reason.
 - **Alerts:** one open alert per machine, so the alert id is the machine id. `POST /alerts/{id}/log` works for any machine, so a failure the model missed can be logged too.
 - **Demo:** with `PREDICTOR_DEMO=1` and no site set up, the NASA demo is served, and every response says `"source": "demo-cmapss"`.
 
-Endpoints beyond the original list, which the UI needs for the full flow: `POST /models/train`, `GET /jobs/{id}`, `POST /models/{id}/reject`, `GET /registry/events`, `PUT /registry/machines/{id}`.
+Endpoints beyond the original list, which the UI needs for the full flow: `POST /models/train`, `GET /jobs/{id}`, `POST /models/{id}/reject`, `GET /registry/events`, `PUT /registry/machines/{id}`, and `POST /upload/package`.
+
+**Whole-package upload:** `POST /upload/package` takes a zip of an [upload format v1](docs/upload_format.md) package (admin key). It is validated with `scripts/validate_upload.py`, and any error rejects the whole package with nothing saved. For training it sets the column mapping from `telemetry.csv`, machine types from `machines.csv`, sensor descriptions and units from `sensors.csv`, and saves `failures.csv` rows as past cases the AI can cite. `maintenance.csv` and `errors.csv` are listed as not used yet.
 
 **Deploying on Render:** `render.yaml` is a Blueprint (Dashboard → New → Blueprint). It uses the Standard plan (2 GB), because serving plus a training run used about 550 MB in tests, more than Starter's 512 MB. It also uses a 1 GB persistent disk at `/var/data` for settings, keys, data and models. A disk limits the service to one instance. Jobs are held in memory, so a restart during training loses the job record; the model version is only written when training finishes.
 

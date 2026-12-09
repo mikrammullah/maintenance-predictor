@@ -1,5 +1,6 @@
 # Render Blueprint for the REST API. Nothing is deployed until you create it in your Render account:
-# Dashboard -> New -> Blueprint -> pick this repo. You will be asked for PREDICTOR_API_KEY.
+# Dashboard -> New -> Blueprint -> pick this repo. You will be asked for
+# PREDICTOR_ADMIN_KEY and PREDICTOR_OPERATOR_KEY: two different long random strings.
 #
 # Plan: "standard" (2 GB RAM). Serving the demo used ~260 MB and a training run ~280 MB in tests,
 # in the same process, so "starter" (512 MB) is likely to run out of memory while training.
@@ -20,8 +21,10 @@ services:
       mountPath: /var/data
       sizeGB: 1
     envVars:
-      - key: PREDICTOR_API_KEY
-        sync: false   # you type it in the Render dashboard; also store it as a Floot secret
+      - key: PREDICTOR_ADMIN_KEY
+        sync: false   # typed in the Render dashboard; Floot uses it only for admin pages
+      - key: PREDICTOR_OPERATOR_KEY
+        sync: false   # Floot uses it for operator pages; it gets 403 on admin endpoints
       - key: MP_SITE_DIR
         value: /var/data/site
       - key: MP_SETTINGS_FILE

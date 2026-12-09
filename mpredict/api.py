@@ -2,12 +2,12 @@
 
 Run:  uvicorn mpredict.api:app --host 0.0.0.0 --port 8000
 
-Auth: every endpoint except GET /health needs the header `X-API-Key: <PREDICTOR_API_KEY>`.
-If PREDICTOR_API_KEY is not set, the API refuses every call (fails closed). Call it from the
-UI's server side only: a key in browser code can be read by anyone who opens the page.
-
-The API has one key, so it cannot tell an operator from an admin. The UI must keep operators
-away from /config, /models and /registry/machines.
+Auth: every endpoint except GET /health needs the header `X-API-Key`. Two keys, two roles:
+- PREDICTOR_OPERATOR_KEY: machines, alerts (log, explain) and change events.
+- PREDICTOR_ADMIN_KEY: everything, including upload, config, models, jobs and machine types.
+An operator key on an admin endpoint gets 403. If PREDICTOR_ADMIN_KEY is not set, every call is
+refused (fails closed). Call the API from the UI's server side only: a key in browser code can be
+read by anyone who opens the page.
 
 AI provider keys are write-only: PUT /config can set or remove them, and nothing returns them.
 
@@ -21,8 +21,13 @@ import copy
 import hmac
 import io
 import os
+import importlib.util
+import json
+import tempfile
 import threading
 import uuid
+import zipfile
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -35,7 +40,7 @@ from . import feedback, lifecycle, llm, memory, registry
 from .data import DataSpec, load_cmapss_fd001, to_canonical
 from .guarded import MODE_LABELS, FallbackCache, score_guarded
 from .models import Predictor
-from .pipeline import ARTIFACTS, build_facts
+from .pipeline import ARTIFACTS, build_facts, count_failures
 from .settings import KEY_VARS, SiteSettings, secret_source, set_secret, settings_path, site_dir
 
 API_VERSION = "1.0.0"
@@ -47,20 +52,47 @@ app = FastAPI(
     version=API_VERSION,
     description="Failure prediction, drift checks, gated retraining and AI explanations. "
                 "Predictions come from the ML model; the AI only explains them. "
-                "Send `X-API-Key` on every call except /health, from your server, never from a browser.",
+                "Send `X-API-Key` on every call except /health, from your server, never from a browser. Operator key: "
+                "machines, alerts, change events. Admin key: everything.",
 )
 _key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-def require_key(key: str | None = Security(_key_header)) -> None:
-    expected = os.getenv("PREDICTOR_API_KEY", "")
-    if not expected:
-        raise HTTPException(503, "PREDICTOR_API_KEY is not set on the server, so every call is refused.")
-    if not key or not hmac.compare_digest(key.encode(), expected.encode()):
+def _role_of(key: str | None) -> str | None:
+    admin = os.getenv("PREDICTOR_ADMIN_KEY", "")
+    operator = os.getenv("PREDICTOR_OPERATOR_KEY", "")
+    if not admin:
+        raise HTTPException(503, "PREDICTOR_ADMIN_KEY is not set on the server, so every call is refused.")
+    if operator and hmac.compare_digest(operator.encode(), admin.encode()):
+        raise HTTPException(503, "PREDICTOR_OPERATOR_KEY must differ from PREDICTOR_ADMIN_KEY.")
+    if not key:
+        return None
+    if hmac.compare_digest(key.encode(), admin.encode()):
+        return "admin"
+    if operator and hmac.compare_digest(key.encode(), operator.encode()):
+        return "operator"
+    return None
+
+
+def require_operator(key: str | None = Security(_key_header)) -> str:
+    """Operator endpoints accept the operator key or the admin key."""
+    role = _role_of(key)
+    if role is None:
         raise HTTPException(401, "Missing or wrong X-API-Key.")
+    return role
 
 
-auth = [Depends(require_key)]
+def require_admin(key: str | None = Security(_key_header)) -> str:
+    role = _role_of(key)
+    if role is None:
+        raise HTTPException(401, "Missing or wrong X-API-Key.")
+    if role != "admin":
+        raise HTTPException(403, "This endpoint needs the admin key.")
+    return role
+
+
+operator_auth = [Depends(require_operator)]
+admin_auth = [Depends(require_admin)]
 
 
 # ---------------- schemas ----------------
@@ -82,6 +114,21 @@ class UploadResult(BaseModel):
     machines: int
     sensors: list[str]
     failures_in_file: int | None = None
+    next_step: str
+
+
+class PackageResult(BaseModel):
+    purpose: Literal["readings", "training"]
+    rows: int
+    machines: int
+    sensors: list[str]
+    failures_in_file: int | None = None
+    machine_types_registered: int
+    sensor_descriptions_set: int
+    past_cases_imported: int = Field(description="failures.csv rows saved to AI memory as WO-... cases")
+    data_origin: str | None = Field(description="From manifest.json: real or simulated")
+    warnings: list[str]
+    not_used: list[str] = Field(description="Files in the package the app does not read yet")
     next_step: str
 
 
@@ -389,7 +436,7 @@ def health():
             "llm_provider": llm.current_config()["provider"]}
 
 
-@app.post("/upload", response_model=UploadResult, dependencies=auth, tags=["data"])
+@app.post("/upload", response_model=UploadResult, dependencies=admin_auth, tags=["data"])
 async def upload(file: UploadFile = File(..., description="CSV, one row per machine per reading"),
                  purpose: Literal["readings", "training"] = Query("readings")):
     site = SiteSettings.load()
@@ -416,12 +463,125 @@ async def upload(file: UploadFile = File(..., description="CSV, one row per mach
            "sensors": spec.sensor_cols,
            "next_step": "GET /machines" if purpose == "readings" else "POST /models/train"}
     if purpose == "training":
-        from .pipeline import count_failures
         out["failures_in_file"] = count_failures(df)
     return out
 
 
-@app.get("/machines", response_model=Machines, dependencies=auth, tags=["operator"])
+PACKAGE_FILES = {"telemetry.csv", "machines.csv", "sensors.csv", "failures.csv", "maintenance.csv", "errors.csv",
+                 "manifest.json"}
+MAX_PACKAGE_BYTES = 500 * 1024 * 1024  # uncompressed
+_VALIDATOR = Path(__file__).resolve().parent.parent / "scripts" / "validate_upload.py"
+
+
+def _validate_package(folder: Path) -> tuple[list[str], list[str]]:
+    spec = importlib.util.spec_from_file_location("validate_upload", _VALIDATOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.validate_package(folder, with_warnings=True)
+
+
+def _unzip_package(data: bytes, dest: Path) -> list[str]:
+    """Extract only the known v1 file names, flat, from the zip root or one top folder.
+    Never trusts paths inside the zip, and refuses zip bombs."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as e:
+        raise HTTPException(422, {"errors": [f"Not a zip file: {e}"], "warnings": []}) from e
+    infos = [i for i in zf.infolist() if not i.is_dir() and not i.filename.startswith("__MACOSX/")]
+    if sum(i.file_size for i in infos) > MAX_PACKAGE_BYTES:
+        raise HTTPException(413, "Package is larger than 500 MB uncompressed.")
+    found, extra = {}, []
+    for i in infos:
+        parts = i.filename.replace("\\", "/").split("/")
+        name = parts[-1]
+        if name in PACKAGE_FILES and len(parts) <= 2:
+            if name in found:
+                raise HTTPException(422, {"errors": [f"{name} appears twice in the zip"], "warnings": []})
+            found[name] = i
+        else:
+            extra.append(i.filename)
+    for name, i in found.items():
+        (dest / name).write_bytes(zf.read(i))
+    return extra
+
+
+@app.post("/upload/package", response_model=PackageResult, dependencies=admin_auth, tags=["data"])
+async def upload_package(file: UploadFile = File(..., description="Zip of an upload-format v1 package"),
+                         purpose: Literal["readings", "training"] = Query("training")):
+    """Upload a whole v1 package (docs/upload_format.md) in one call. It is validated first; any
+    error rejects the whole package (422) and nothing is saved.
+
+    - telemetry.csv becomes the training data (or the latest readings). For training, the column
+      mapping is set from the package; for readings, the sensors must match the current mapping.
+    - machines.csv sets machine types; sensors.csv sets sensor descriptions (with units).
+    - failures.csv rows become past cases the AI can cite (WO-...). Failure labels come from the
+      `failed` column in telemetry.csv, which the validator checks against failures.csv.
+    - maintenance.csv and errors.csv are not used yet."""
+    data = await file.read()
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        extra = _unzip_package(data, folder)
+        try:
+            errors, warnings = _validate_package(folder)
+        except Exception as e:  # a validator crash must still reject the package, not save it
+            errors, warnings = [f"The package could not be validated ({type(e).__name__}: {e})"], []
+        if errors:
+            raise HTTPException(422, {"errors": errors, "warnings": warnings})
+        telemetry = pd.read_csv(folder / "telemetry.csv", dtype={"machine_id": str})
+        sensors = [c for c in telemetry.columns if c not in ("machine_id", "timestamp", "failed")]
+        site = SiteSettings.load() or SiteSettings()
+        if purpose == "training":
+            site.data_spec = {"machine_col": "machine_id", "time_col": "timestamp", "sensor_cols": sensors,
+                              "name": "upload v1", **({"failed_col": "failed"} if "failed" in telemetry else {})}
+        elif not site.data_spec or set(site.data_spec.get("sensor_cols", [])) != set(sensors):
+            raise HTTPException(422, {"errors": ["These readings' sensors do not match the training data's: "
+                                                 f"{sorted(sensors)} vs {sorted((site.data_spec or {}).get('sensor_cols', []))}"],
+                                      "warnings": warnings})
+        try:
+            df = to_canonical(telemetry, _site_spec(site, for_scoring=purpose == "readings"))
+        except Exception as e:
+            raise HTTPException(422, {"errors": [str(e)], "warnings": warnings}) from e
+
+        # Everything checked: now save.
+        site_dir().mkdir(parents=True, exist_ok=True)
+        target = _readings_path() if purpose == "readings" else site_dir() / "training.csv"
+        target.write_bytes((folder / "telemetry.csv").read_bytes())
+        n_types = n_desc = n_cases = 0
+        if (folder / "machines.csv").exists():
+            for r in pd.read_csv(folder / "machines.csv", dtype=str).itertuples():
+                registry.register_machine("site", r.machine_id, r.machine_type)
+                n_types += 1
+        if (folder / "sensors.csv").exists():
+            sd = pd.read_csv(folder / "sensors.csv", dtype=str).fillna("")
+            desc = {r.sensor: ", ".join(x for x in [getattr(r, "description", ""),
+                                                    f"unit: {r.unit}" if r.unit else ""] if x)
+                    for r in sd.itertuples()}
+            site.sensor_descriptions = {**(site.sensor_descriptions or {}), **desc}
+            n_desc = len(desc)
+        site.save()
+        if (folder / "failures.csv").exists():
+            types = registry.machine_types("site")
+            for r in pd.read_csv(folder / "failures.csv", dtype=str).fillna("").itertuples():
+                stamp = r.timestamp.replace(":", "").replace("-", "")[:13]
+                comp = getattr(r, "component", "") or "unspecified component"
+                memory.add_case(site_source="site", machine_id=r.machine_id, failure_mode=f"{comp} failure",
+                                source="work_order", case_id=f"WO-{r.machine_id}-{stamp}-{comp}".replace(" ", "_"),
+                                machine_type=types.get(r.machine_id, ""), outcome="failure_confirmed", symptoms=[])
+                n_cases += 1
+        not_used = sorted(n for n in ("maintenance.csv", "errors.csv") if (folder / n).exists())
+        origin = None
+        if (folder / "manifest.json").exists():
+            man = json.loads((folder / "manifest.json").read_text())
+            origin = man.get("data_origin")
+            (site_dir() / "manifest.json").write_text(json.dumps(man, indent=2))
+    return {"purpose": purpose, "rows": len(df), "machines": int(df["machine_id"].nunique()), "sensors": sensors,
+            "failures_in_file": count_failures(df) if purpose == "training" else None,
+            "machine_types_registered": n_types, "sensor_descriptions_set": n_desc, "past_cases_imported": n_cases,
+            "data_origin": origin, "warnings": warnings, "not_used": not_used + [f"{x} (not a v1 file name)" for x in extra],
+            "next_step": "POST /models/train" if purpose == "training" else "GET /machines"}
+
+
+@app.get("/machines", response_model=Machines, dependencies=operator_auth, tags=["operator"])
 def machines():
     s = _score()
     pred, types = s["pred"], registry.machine_types("site") if s["source"] == "site" else {}
@@ -432,7 +592,7 @@ def machines():
             "mode_reason": pred.mode_reason or None, "horizon_steps": s["horizon"], "machines": sorted(rows, key=key)}
 
 
-@app.get("/machines/{machine_id}", response_model=MachineDetail, dependencies=auth, tags=["operator"])
+@app.get("/machines/{machine_id}", response_model=MachineDetail, dependencies=operator_auth, tags=["operator"])
 def machine(machine_id: str):
     s = _score()
     pred, src = s["pred"], s["source"]
@@ -451,7 +611,7 @@ def machine(machine_id: str):
             "change_events": _records(registry.change_events("site", machine_id)) if src == "site" else []}
 
 
-@app.get("/alerts", response_model=list[Alert], dependencies=auth, tags=["operator"])
+@app.get("/alerts", response_model=list[Alert], dependencies=operator_auth, tags=["operator"])
 def alerts():
     s = _score()
     pred, src = s["pred"], s["source"]
@@ -471,7 +631,7 @@ def alerts():
     return sorted(out, key=lambda a: -(a["failure_probability"] or a["anomaly_percentile"] / 100))
 
 
-@app.post("/alerts/{alert_id}/log", response_model=LogOut, dependencies=auth, tags=["operator"])
+@app.post("/alerts/{alert_id}/log", response_model=LogOut, dependencies=operator_auth, tags=["operator"])
 def log_alert(alert_id: str, body: LogIn):
     """Log what was found. Works for any machine, not only one in alert: a failure the model
     missed is the most important record."""
@@ -495,7 +655,7 @@ def log_alert(alert_id: str, body: LogIn):
     return {"id": int(fid) if fid is not None else 0, "case_id": case_id}
 
 
-@app.post("/alerts/{alert_id}/explain", response_model=ExplainOut, dependencies=auth, tags=["operator"])
+@app.post("/alerts/{alert_id}/explain", response_model=ExplainOut, dependencies=operator_auth, tags=["operator"])
 def explain(alert_id: str, body: ExplainIn | None = None):
     s = _score()
     pred, src = s["pred"], s["source"]
@@ -525,12 +685,12 @@ def _config_out(site: SiteSettings) -> dict:
             "prompt_versions": llm.prompt_versions(), "retrain_needed": reason is not None, "retrain_reason": reason}
 
 
-@app.get("/config", response_model=ConfigOut, dependencies=auth, tags=["admin"])
+@app.get("/config", response_model=ConfigOut, dependencies=admin_auth, tags=["admin"])
 def get_config():
     return _config_out(SiteSettings.load() or SiteSettings())
 
 
-@app.put("/config", response_model=ConfigOut, dependencies=auth, tags=["admin"])
+@app.put("/config", response_model=ConfigOut, dependencies=admin_auth, tags=["admin"])
 def put_config(body: ConfigIn):
     site = SiteSettings.load() or SiteSettings()
     changes = body.model_dump(exclude_unset=True, exclude={"api_keys"})
@@ -554,7 +714,7 @@ def put_config(body: ConfigIn):
     return _config_out(site)
 
 
-@app.post("/registry/events", dependencies=auth, tags=["admin"], status_code=201)
+@app.post("/registry/events", dependencies=operator_auth, tags=["admin"], status_code=201)
 def add_event(body: EventIn):
     try:
         eid = registry.log_change("site", body.machine_id, body.event_type, body.step, body.logged_by,
@@ -564,12 +724,12 @@ def add_event(body: EventIn):
     return {"id": eid, "rebaseline_rows": registry.REBASELINE_STEPS}
 
 
-@app.get("/registry/events", dependencies=auth, tags=["admin"])
+@app.get("/registry/events", dependencies=operator_auth, tags=["admin"])
 def list_events(machine_id: str | None = None):
     return _records(registry.change_events("site", machine_id))
 
 
-@app.put("/registry/machines/{machine_id}", dependencies=auth, tags=["admin"])
+@app.put("/registry/machines/{machine_id}", dependencies=admin_auth, tags=["admin"])
 def set_machine_type(machine_id: str, body: MachineTypeIn):
     registry.register_machine("site", machine_id, body.machine_type)
     return {"machine_id": machine_id, "machine_type": body.machine_type.strip()}
@@ -594,14 +754,14 @@ def _model_info(rep: dict, st: dict) -> dict:
             "promotable": promotable, "next_step": nxt}
 
 
-@app.get("/models", response_model=Models, dependencies=auth, tags=["admin"])
+@app.get("/models", response_model=Models, dependencies=admin_auth, tags=["admin"])
 def models():
     st = lifecycle.state()
     return {"live": st["live"], "shadow": st["shadow"], "retrain_suggested": lifecycle.retrain_reasons(),
             "models": [_model_info(r, st) for r in reversed(lifecycle.list_models())], "history": st["history"]}
 
 
-@app.post("/models/{model_id}/promote", response_model=ModelInfo, dependencies=auth, tags=["admin"])
+@app.post("/models/{model_id}/promote", response_model=ModelInfo, dependencies=admin_auth, tags=["admin"])
 def promote(model_id: str, body: PromoteIn):
     """Move a model one step forward: candidate -> shadow run (or live, for the first model);
     shadow -> live. A model that failed an automatic gate is refused (409)."""
@@ -620,7 +780,7 @@ def promote(model_id: str, body: PromoteIn):
     return _model_info(lifecycle.report(model_id), lifecycle.state())
 
 
-@app.post("/models/{model_id}/reject", response_model=ModelInfo, dependencies=auth, tags=["admin"])
+@app.post("/models/{model_id}/reject", response_model=ModelInfo, dependencies=admin_auth, tags=["admin"])
 def reject(model_id: str, body: ActionIn):
     if not (lifecycle.root() / "models" / model_id / "report.json").exists():
         raise HTTPException(404, f"No model {model_id}")
@@ -628,7 +788,7 @@ def reject(model_id: str, body: ActionIn):
     return _model_info(lifecycle.report(model_id), lifecycle.state())
 
 
-@app.post("/models/rollback", dependencies=auth, tags=["admin"])
+@app.post("/models/rollback", dependencies=admin_auth, tags=["admin"])
 def rollback(body: ActionIn):
     try:
         return {"live": lifecycle.rollback(body.by, body.reason)}
@@ -664,7 +824,7 @@ def _run_training(job_id: str, by: str) -> None:
         _train_lock.release()
 
 
-@app.post("/models/train", response_model=Job, dependencies=auth, tags=["admin"], status_code=202)
+@app.post("/models/train", response_model=Job, dependencies=admin_auth, tags=["admin"], status_code=202)
 def train_model(body: TrainIn, background: BackgroundTasks):
     """Train a new version from the uploaded training data plus operator-confirmed failures.
     Returns at once; poll GET /jobs/{job_id}. The new version only goes live through promote."""
@@ -679,7 +839,7 @@ def train_model(body: TrainIn, background: BackgroundTasks):
     return _jobs[job_id]
 
 
-@app.get("/jobs/{job_id}", response_model=Job, dependencies=auth, tags=["admin"])
+@app.get("/jobs/{job_id}", response_model=Job, dependencies=admin_auth, tags=["admin"])
 def job(job_id: str):
     if job_id not in _jobs:
         raise HTTPException(404, "Unknown job (jobs are kept in memory and lost on restart).")
