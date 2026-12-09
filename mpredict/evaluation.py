@@ -9,7 +9,7 @@ from .pipeline import debounced_first_alert
 
 
 def holdout_metrics(pred: Predictor, df: pd.DataFrame, types: dict | None = None, seed: int = 0) -> dict:
-    """Row-level recall/precision for "fails within the horizon", lead time per failed machine,
+    """Row-level recall/precision for "fails within the horizon", lead time per failure,
     per-type recall, and a bootstrap 90% interval for recall (resampling machines)."""
     lab = df[df["rul"].notna()]
     out: dict = {"machines": int(df["machine_id"].nunique()), "labelled_rows": int(len(lab)),
@@ -24,17 +24,25 @@ def holdout_metrics(pred: Predictor, df: pd.DataFrame, types: dict | None = None
     out["precision"] = float((a & y).sum() / max(a.sum(), 1))
     out["positive_rows"] = int(y.sum())
 
-    leads, missed = [], 0
+    # Lead time per failure, not per machine: a machine that failed three times has three
+    # runs, each from the row after the previous failure up to and including this one.
+    leads, missed, missed_m = [], 0, set()
     for mid, g in s.assign(rul=lab["rul"].to_numpy()).sort_values("t").groupby("machine_id"):
-        if g["rul"].min() > 0:
-            continue
-        i = debounced_first_alert(g["alert"].reset_index(drop=True))
-        if i is None:
-            missed += 1
-        else:
-            leads.append(int(g["rul"].iloc[i]))
+        g = g.reset_index(drop=True)
+        start = 0
+        for end in np.flatnonzero(g["rul"].to_numpy() <= 0):
+            run = g.iloc[start:end + 1]
+            start = end + 1
+            i = debounced_first_alert(run["alert"].reset_index(drop=True))
+            if i is None:
+                missed += 1
+                missed_m.add(mid)
+            else:
+                leads.append(int(run["rul"].iloc[i]))
     out["median_lead"] = float(np.median(leads)) if leads else 0.0
-    out["missed_machines"] = missed
+    out["failure_events"] = len(leads) + missed
+    out["missed_failures"] = missed
+    out["missed_machines"] = len(missed_m)
 
     per_machine = pd.DataFrame({"m": lab["machine_id"].to_numpy(), "y": y, "hit": a & y})
     agg = per_machine.groupby("m")[["y", "hit"]].sum()
