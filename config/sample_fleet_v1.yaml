@@ -1,0 +1,10 @@
+# Column mapping for examples/sample_fleet_v1/telemetry.csv (upload format v1).
+name: Sample fleet v1 (Azure PdM, simulated, 25 machines)
+machine_col: machine_id
+time_col: timestamp
+sensor_cols:
+  - voltage
+  - rotation
+  - pressure
+  - vibration
+failed_col: failed   # 1 on the failure row. The current model uses only each machine's FIRST failure.

@@ -147,6 +147,7 @@ Endpoints beyond the original list, which the UI needs for the full flow: `POST 
 Use **Admin setup → Equipment and model** in the app. From the command line:
 
 1. Export a CSV with one row per machine per reading. Example: `examples/synthetic_pumps.csv` (invented data).
+   The standard upload format, its validator and a 25-machine sample built from public (simulated) data are in [docs/upload_format.md](docs/upload_format.md). Check a file with `python scripts/validate_upload.py <folder>`.
 2. Copy `config/example_pumps.yaml` and map your column names. Then say how failures are recorded:
    - `failed_col`: a column that is 1 on the row where the machine failed. Machines that never failed are treated as censored, not as healthy forever.
    - `run_to_failure: true`: every machine's last row is a failure.
