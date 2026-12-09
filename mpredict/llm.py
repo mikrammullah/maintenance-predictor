@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 
 from .settings import KEY_VARS, SiteSettings, load_secrets
 
@@ -39,24 +40,24 @@ PROVIDER_LABELS = {
     "none": "Off (no AI explanations)",
 }
 
-SYSTEM_PROMPT = """You are a maintenance assistant for industrial equipment.
-You receive JSON facts produced by a machine-learning failure predictor. You explain them to a
-maintenance technician.
+PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
+DEFAULT_PROMPT_VERSION = "v1"
 
-Rules:
-- Use only numbers that appear in the facts. Do not compute new numbers, percentages or dates.
-- The model's prediction is authoritative. Do not raise, lower or dismiss the alert.
-- If the facts are not enough to name a likely failure mode, say "insufficient data to name a failure mode".
-- "drivers" are sensors that moved furthest from this machine's own baseline. They are not proven causes.
-- Sensor names may be anonymous (s2, s7...). Do not invent what they physically measure unless
-  the facts include a description.
-- Be brief: at most 150 words.
 
-Reply in exactly this format:
-SUMMARY: <one or two sentences on health and urgency>
-WHY: <which sensors moved and by how much, citing the facts>
-CHECKS: <2 to 4 short inspection steps, as a bulleted list>
-CONFIDENCE: <restate the model's failure probability and predicted remaining life from the facts>"""
+def prompt_versions() -> list[str]:
+    return sorted(p.stem for p in PROMPTS_DIR.glob("v*.txt"))
+
+
+def load_prompt(version: str | None = None) -> str:
+    """System prompt by version (prompts/<version>.txt). Prompts are versioned like models:
+    a new one is compared with the current one on the same facts before it is switched on."""
+    v = version or DEFAULT_PROMPT_VERSION
+    if not re.fullmatch(r"v\d+", v):
+        raise ValueError(f"Bad prompt version {v!r}")
+    return (PROMPTS_DIR / f"{v}.txt").read_text().strip()
+
+
+SYSTEM_PROMPT = load_prompt(DEFAULT_PROMPT_VERSION)
 
 
 class LLMUnavailable(RuntimeError):
@@ -68,9 +69,10 @@ def current_config() -> dict:
     site = SiteSettings.load()
     if site is not None:
         return {"provider": (site.llm_provider or "none").lower(), "model": site.llm_model.strip(),
-                "base_url": site.llm_base_url.strip()}
+                "base_url": site.llm_base_url.strip(), "prompt_version": site.prompt_version}
     return {"provider": os.getenv("LLM_PROVIDER", "anthropic").strip().lower() or "none",
-            "model": os.getenv("LLM_MODEL", "").strip(), "base_url": os.getenv("LLM_BASE_URL", "").strip()}
+            "model": os.getenv("LLM_MODEL", "").strip(), "base_url": os.getenv("LLM_BASE_URL", "").strip(),
+            "prompt_version": os.getenv("LLM_PROMPT_VERSION", DEFAULT_PROMPT_VERSION)}
 
 
 def provider_name() -> str:
@@ -85,6 +87,10 @@ def _model(provider: str) -> str:
     if not m:
         raise LLMUnavailable(f"Set a model name for provider '{provider}'.")
     return m
+
+
+def _system() -> str:
+    return _CFG.get("system") or SYSTEM_PROMPT
 
 
 def _key(provider: str) -> str:
@@ -102,7 +108,7 @@ def _call_anthropic(prompt: str) -> str:
     resp = client.beta.messages.create(
         model=_model("anthropic"),
         max_tokens=16000,
-        system=SYSTEM_PROMPT,
+        system=_system(),
         output_config={"effort": "low"},
         # On a policy decline, the API retries on a fallback model in the same call.
         betas=["server-side-fallback-2026-07-01"],
@@ -119,7 +125,7 @@ def _call_openai(prompt: str) -> str:
         raise LLMUnavailable("OPENAI_API_KEY is not set.")
     from openai import OpenAI
 
-    resp = OpenAI(api_key=_key("openai")).responses.create(model=_model("openai"), instructions=SYSTEM_PROMPT, input=prompt)
+    resp = OpenAI(api_key=_key("openai")).responses.create(model=_model("openai"), instructions=_system(), input=prompt)
     return resp.output_text.strip()
 
 
@@ -134,7 +140,7 @@ def _call_gemini(prompt: str) -> str:
     resp = client.models.generate_content(
         model=_model("gemini"),
         contents=prompt,
-        config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT),
+        config=types.GenerateContentConfig(system_instruction=_system()),
     )
     return (resp.text or "").strip()
 
@@ -151,7 +157,7 @@ def _call_openai_compatible(prompt: str) -> str:
                     timeout=120, max_retries=1)
     resp = client.chat.completions.create(
         model=_model("openai_compatible"),
-        messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
+        messages=[{"role": "system", "content": _system()}, {"role": "user", "content": prompt}],
     )
     return (resp.choices[0].message.content or "").strip()
 
@@ -161,17 +167,28 @@ PROVIDERS = {"anthropic": _call_anthropic, "openai": _call_openai, "gemini": _ca
 
 
 def explain(facts: dict, provider: str | None = None, config: dict | None = None) -> dict:
-    """Return {"text", "provider", "unsupported_numbers", "error"}. Never raises for LLM problems.
+    """Return a dict with "text" (what to show), "provider", "prompt_version", "error",
+    "unsupported_numbers", "unsupported_case_ids", "fallback_used" and "llm_text_rejected".
+    Never raises for LLM problems.
 
-    The same invented-number check runs on every provider's reply.
+    The same checks run on every provider's reply. If the reply contains a number or a past-case
+    id that is not in the facts, it is not shown: a fixed-template explanation built only from
+    the facts is shown instead, and the rejected text is kept for review.
     """
     cfg = dict(config or current_config())
     if provider:
         cfg["provider"] = provider
     provider = (cfg.get("provider") or "none").lower()
+    version = cfg.get("prompt_version") or DEFAULT_PROMPT_VERSION
+    result = {"provider": provider, "prompt_version": version, "text": None, "unsupported_numbers": [],
+              "unsupported_case_ids": [], "fallback_used": False, "llm_text_rejected": None, "error": None}
+    try:
+        cfg["system"] = load_prompt(version)
+    except (ValueError, OSError) as e:
+        result["error"] = f"Prompt version {version!r} not found: {e}"
+        return result
     _CFG.clear()
     _CFG.update(cfg)
-    result = {"provider": provider, "text": None, "unsupported_numbers": [], "error": None}
     if provider == "none":
         result["error"] = "LLM disabled (LLM_PROVIDER=none)."
         return result
@@ -193,9 +210,55 @@ def explain(facts: dict, provider: str | None = None, config: dict | None = None
         return result
     finally:
         _CFG.clear()
-    result["text"] = text
     result["unsupported_numbers"] = unsupported_numbers(text, facts)
+    result["unsupported_case_ids"] = unsupported_case_ids(text, facts)
+    if result["unsupported_numbers"] or result["unsupported_case_ids"] or not text:
+        result["llm_text_rejected"] = text
+        result["text"] = template_explanation(facts)
+        result["fallback_used"] = True
+    else:
+        result["text"] = text
     return result
+
+
+# ---------------- case-id check and template fallback ----------------
+_CASE_ID = re.compile(r"\b(?:CASE|WO)-[A-Za-z0-9][A-Za-z0-9_-]*\b")
+
+
+def unsupported_case_ids(text: str, facts: dict) -> list[str]:
+    """Past-case ids in `text` that were not among the cases shown in the facts."""
+    given = {str(c.get("case_id")) for c in facts.get("similar_past_cases") or []}
+    return sorted({m.group(0) for m in _CASE_ID.finditer(text or "")} - given)
+
+
+def template_explanation(facts: dict) -> str:
+    """A plain explanation built only from the facts. Used when the AI is off, or its text
+    failed a check. Every number is copied from the facts, so it always passes the number check."""
+    mid = facts.get("machine_id", "?")
+    if facts.get("alert"):
+        head = f"Machine {mid} is flagged for attention."
+    else:
+        head = f"Machine {mid} is not flagged at the moment."
+    if "failure_probability_within_horizon" in facts:
+        head += (f" Failure probability within {facts.get('horizon_steps', 'the warning')} steps is "
+                 f"{facts['failure_probability_within_horizon']}"
+                 + (f" (alert threshold {facts['alert_threshold']})." if "alert_threshold" in facts else "."))
+    elif "anomaly_percentile_vs_healthy" in facts:
+        head += f" Anomaly percentile versus healthy operation is {facts['anomaly_percentile_vs_healthy']}."
+    if facts.get("data_quality_mode"):
+        head += f" Sensor data is degraded ({facts['data_quality_mode']}), so this is less certain."
+    drivers = [d for d in facts.get("top_drivers") or [] if "z" in d and "sensor" in d]
+    why = "; ".join(f"{d['sensor']} moved {d['z']} standard deviations from its baseline" for d in drivers[:3])
+    checks = [f"- Inspect the parts measured by {d['sensor']}" for d in drivers[:2]]
+    for c in (facts.get("similar_past_cases") or [])[:1]:
+        checks.append(f"- Past case {c['case_id']} on machine {c['machine_id']} found: {c['failure_mode']}"
+                      + (f" (action: {c['action']})" if c.get("action") else ""))
+    if not checks:
+        checks = ["- Inspect the machine and log what you find"]
+    conf = (f"Predicted remaining life {facts['predicted_remaining_life_steps']} steps."
+            if "predicted_remaining_life_steps" in facts else "No failure prediction is available for this site yet.")
+    return (f"SUMMARY: {head}\nWHY: {why or 'no sensor moved far from its baseline'}\nCHECKS:\n"
+            + "\n".join(checks) + f"\nCONFIDENCE: {conf} (Fixed-template text, not written by the AI.)")
 
 
 # ---------------- number check ----------------
@@ -230,6 +293,7 @@ def unsupported_numbers(text: str, facts: dict) -> list[str]:
     known = _fact_numbers(facts)
     known += [abs(k) for k in known] + [k * 100 for k in known if abs(k) <= 1] + [k / 100 for k in known]
     bad = []
+    text = _CASE_ID.sub(" ", text)
     for m in _NUM.finditer(text):
         raw = m.group(0)
         val = float(raw.rstrip("%"))

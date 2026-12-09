@@ -54,6 +54,7 @@ class SiteSettings:
     llm_provider: str = "anthropic"  # anthropic | openai | gemini | openai_compatible | none
     llm_model: str = ""
     llm_base_url: str = ""  # for openai_compatible: Ollama, vLLM, LM Studio, OpenRouter, Groq...
+    prompt_version: str = "v1"  # prompts/<version>.txt; switch only after prompt_eval passes
 
     @classmethod
     def load(cls) -> "SiteSettings | None":

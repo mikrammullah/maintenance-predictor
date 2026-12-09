@@ -1,0 +1,58 @@
+[
+  {
+    "shift_sigma": 1.0,
+    "trials": 60,
+    "detect_rows": 24,
+    "A_detected_share": 0.8,
+    "A_median_delay_rows": 10.5,
+    "A_pass": false,
+    "A_other_sensors_also_flagged_share": 0.05,
+    "B_logged_shifts_with_alarm": 0,
+    "B_pass": true,
+    "C_clean_engines_with_false_alarm": 0,
+    "C_clean_rows_flagged_share": 0.0,
+    "C_pass": true
+  },
+  {
+    "shift_sigma": 1.5,
+    "trials": 60,
+    "detect_rows": 24,
+    "A_detected_share": 0.9,
+    "A_median_delay_rows": 7.5,
+    "A_pass": true,
+    "A_other_sensors_also_flagged_share": 0.017,
+    "B_logged_shifts_with_alarm": 0,
+    "B_pass": true,
+    "C_clean_engines_with_false_alarm": 0,
+    "C_clean_rows_flagged_share": 0.0,
+    "C_pass": true
+  },
+  {
+    "shift_sigma": 2.0,
+    "trials": 60,
+    "detect_rows": 24,
+    "A_detected_share": 0.967,
+    "A_median_delay_rows": 6.0,
+    "A_pass": true,
+    "A_other_sensors_also_flagged_share": 0.033,
+    "B_logged_shifts_with_alarm": 0,
+    "B_pass": true,
+    "C_clean_engines_with_false_alarm": 0,
+    "C_clean_rows_flagged_share": 0.0,
+    "C_pass": true
+  },
+  {
+    "shift_sigma": 3.0,
+    "trials": 60,
+    "detect_rows": 24,
+    "A_detected_share": 1.0,
+    "A_median_delay_rows": 5.0,
+    "A_pass": true,
+    "A_other_sensors_also_flagged_share": 0.0,
+    "B_logged_shifts_with_alarm": 0,
+    "B_pass": true,
+    "C_clean_engines_with_false_alarm": 0,
+    "C_clean_rows_flagged_share": 0.0,
+    "C_pass": true
+  }
+]

@@ -59,7 +59,8 @@ def fleet_status(pred: Predictor, scored: pd.DataFrame) -> pd.DataFrame:
 
 def build_facts(pred: Predictor, scored: pd.DataFrame, machine_id, notes: str | None = None,
                 sensor_descriptions: dict | None = None, equipment_type: str = "",
-                step_unit: str = "cycles/steps since start of record", history: list[dict] | None = None) -> dict:
+                step_unit: str = "cycles/steps since start of record", history: list[dict] | None = None,
+                past_cases: list[dict] | None = None, mode: str | None = None) -> dict:
     """The only information the LLM receives. All values come from the ML model."""
     m = scored[scored["machine_id"] == machine_id].sort_values("t")
     row = m.iloc[-1]
@@ -94,6 +95,10 @@ def build_facts(pred: Predictor, scored: pd.DataFrame, machine_id, notes: str | 
         facts["sensor_descriptions"] = {k: v for k, v in sensor_descriptions.items() if k in used and v}
     if history:
         facts["past_inspections"] = history
+    if past_cases:
+        facts["similar_past_cases"] = past_cases
+    if mode and mode != "normal":
+        facts["data_quality_mode"] = mode
     if notes:
         facts["maintenance_notes"] = notes
     return facts

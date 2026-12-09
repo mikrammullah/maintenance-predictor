@@ -8,7 +8,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from . import feedback, llm
+from . import feedback, lifecycle, llm, memory, registry
+from .guarded import MODE_LABELS, FallbackCache, score_guarded
 from .data import DataSpec, load_cmapss_fd001, to_canonical
 from .models import Predictor
 from .pipeline import ARTIFACTS, build_facts, fleet_status
@@ -54,12 +55,22 @@ def _site_readings(site: SiteSettings) -> tuple[pd.DataFrame | None, str]:
 
 def render() -> None:
     site = SiteSettings.load()
-    has_site = site is not None and site.data_spec and site_model_path().exists()
+    has_site = site is not None and site.data_spec and (site_model_path().exists()
+                                                         or lifecycle.state()["live"] is not None)
     choices = ([SITE] if has_site else []) + [DEMO]
     source_label = st.sidebar.radio("Equipment", choices)
 
+    monitor, fallbacks, trained_types, live_id = None, None, None, None
     if source_label == SITE:
-        pred = _load_model(str(site_model_path()), site_model_path().stat().st_mtime)
+        live = lifecycle.live_model()
+        if live is not None:
+            pred, monitor, rep = live
+            live_id = rep["model"]
+            fallbacks = FallbackCache(pred, None, lifecycle.root() / "models" / live_id / "fallbacks")
+            trained_types = set(rep.get("trained_types") or []) or None
+            st.sidebar.caption(f"Live model {live_id}")
+        else:
+            pred = _load_model(str(site_model_path()), site_model_path().stat().st_mtime)
         df, data_label = _site_readings(site)
         if df is None:
             st.info("No readings yet. Upload the latest readings in the sidebar.")
@@ -86,8 +97,29 @@ def render() -> None:
     if not pred.has_labels and pred.mode_reason:
         st.warning(pred.mode_reason)
 
-    scored = pred.predict(df)
+    if source_label == SITE:
+        events = registry.change_events("site")
+        if fallbacks is not None and live_id:
+            fallbacks.base, fallbacks.train_df = pred, lifecycle.train_rows(live_id)
+        scored, status = score_guarded(pred, monitor, df, events, fallbacks, registry.machine_types("site"),
+                                       trained_types)
+        sh = lifecycle.shadow_model()
+        if sh is not None:  # the challenger in its shadow run scores the same data; operators don't see it
+            lifecycle.log_shadow_alerts(sh[0], sh[1].predict(df))
+        if live_id:
+            lifecycle.log_shadow_alerts(live_id, scored)
+        scored["alert"] = scored["alert_shown"]
+        if monitor is None:
+            st.caption("Drift checks are off: this model was trained before the model-version workflow. "
+                       "Train a new version under Admin setup to switch them on.")
+    else:
+        scored = pred.predict(df)
+        scored["mode"] = "normal"
     fleet = fleet_status(pred, scored)
+    degraded = fleet[fleet["mode"] != "normal"]
+    if len(degraded):
+        st.warning(f"{len(degraded)} machines have degraded sensor data: "
+                   + "; ".join(f"{r.machine_id}: {MODE_LABELS[r.mode]}" for r in degraded.head(5).itertuples()))
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Machines", len(fleet))
@@ -95,8 +127,9 @@ def render() -> None:
     c3.metric("Mode", "Failure prediction" if pred.has_labels else "Anomaly only")
 
     st.subheader("Fleet, highest risk first")
-    show = ["machine_id", "t", "alert", "anomaly_pct"] + (["fail_prob", "rul_pred"] if pred.has_labels else [])
-    view = fleet[show].rename(columns={"machine_id": "Machine", "t": "Step", "alert": "Alert",
+    fleet["mode"] = fleet["mode"].map(MODE_LABELS)
+    show = ["machine_id", "t", "mode", "alert", "anomaly_pct"] + (["fail_prob", "rul_pred"] if pred.has_labels else [])
+    view = fleet[show].rename(columns={"machine_id": "Machine", "t": "Step", "mode": "Data", "alert": "Alert",
                                        "anomaly_pct": "Anomaly percentile",
                                        "fail_prob": f"P(fail within {pred.horizon} steps)",
                                        "rul_pred": "Predicted remaining steps"})
@@ -138,16 +171,21 @@ def render() -> None:
             history = [{"step": int(r.step), "outcome": feedback.OUTCOMES[r.outcome],
                         "found": r.failure_mode or None, "action": r.action_taken or None}
                        for r in past.head(3).itertuples()]
-            facts = build_facts(pred, scored, machine, notes or None, descriptions, equipment, unit, history)
+            cases = memory.similar_cases(source, machine, registry.machine_types(source).get(str(machine), ""),
+                                         pred.drivers(row))
+            facts = build_facts(pred, scored, machine, notes or None, descriptions, equipment, unit, history,
+                                past_cases=cases, mode=row.get("mode"))
             with st.spinner("Asking the AI..."):
                 r = llm.explain(facts)
             if r["error"]:
                 st.info(f"AI explanation unavailable: {r['error']}")
+                st.markdown(llm.template_explanation(facts))
             else:
                 st.markdown(r["text"])
-                if r["unsupported_numbers"]:
-                    st.error("These numbers are not in the model's output and may be invented: "
-                             + ", ".join(r["unsupported_numbers"]))
+                if r["fallback_used"]:
+                    st.warning("The AI's text mentioned numbers or past cases that are not in the model's output ("
+                               + ", ".join(r["unsupported_numbers"] + r["unsupported_case_ids"])
+                               + "), so a fixed-template explanation is shown instead.")
             with st.expander("Exact facts sent to the AI"):
                 st.json(facts)
 
@@ -167,10 +205,34 @@ def render() -> None:
                         inspector=inspector, failure_mode=failure_mode, action_taken=action, notes=fb_notes,
                         alert=bool(row["alert"]), fail_prob=row.get("fail_prob"), rul_pred=row.get("rul_pred"),
                         anomaly_pct=row["anomaly_pct"])
-                    st.success("Saved.")
+                    if outcome != "false_alarm":
+                        cid = memory.add_case(site_source=source, machine_id=machine, failure_mode=failure_mode,
+                                              machine_type=registry.machine_types(source).get(str(machine), ""),
+                                              step=int(row["t"]), outcome=outcome, action=action,
+                                              drivers=pred.drivers(row))
+                        st.success(f"Saved. The AI can now cite this as {cid}.")
+                    else:
+                        st.success("Saved.")
                     past = feedback.list_feedback(source, machine)
                 except ValueError as e:
                     st.error(str(e))
         if len(past):
             st.dataframe(past[["created_at", "step", "outcome", "failure_mode", "action_taken", "inspector"]],
                          hide_index=True)
+
+        if source == "site":
+            st.markdown("**Log a sensor change**")
+            st.caption("Swapped or recalibrated a sensor, or updated firmware? Log it so the jump is re-baselined "
+                       "instead of raising a drift alarm.")
+            with st.form(f"change-{machine}", clear_on_submit=True):
+                etype = st.selectbox("Change", list(registry.EVENT_TYPES), format_func=registry.EVENT_TYPES.get)
+                sensor = st.selectbox("Sensor", [registry.ALL_SENSORS] + pred.sensors,
+                                      format_func=lambda x: "all sensors" if x == registry.ALL_SENSORS else x)
+                step = st.number_input("At step", min_value=1, value=int(row["t"]))
+                by = st.text_input("Logged by")
+                if st.form_submit_button("Log change"):
+                    try:
+                        registry.log_change("site", machine, etype, int(step), by, sensor)
+                        st.success("Logged.")
+                    except ValueError as e:
+                        st.error(str(e))
