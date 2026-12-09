@@ -126,6 +126,22 @@ No drift alarm was raised on any untouched held-out engine. Shifts smaller than 
 
 **Not tested:** prompt `v2` with a real AI, because there was no API key in the test environment. Its checks were tested against a fake server. Run `python scripts/prompt_eval.py` with a key before switching to `v2`. The learning loop has not run on real repairs: C-MAPSS has none.
 
+## REST API (for a separate web UI)
+
+`mpredict/api.py` serves everything the Streamlit app does over HTTP, so a UI built elsewhere (for example in Floot) can use it. Run it locally with `uvicorn mpredict.api:app --port 8000`, then open `http://localhost:8000/docs`. The spec is in [`docs/openapi.json`](docs/openapi.json); regenerate it with `python scripts/export_openapi.py`.
+
+- **Auth:** send `X-API-Key: <PREDICTOR_API_KEY>` on every call except `GET /health`. If the variable is not set, every call is refused. Call the API from the UI's **server side only**.
+- **One key, no roles:** the API cannot tell an operator from an admin, so the UI must keep operators off `/config`, `/models*` and `/registry/machines`.
+- **AI keys are write-only:** `PUT /config` with `api_keys: {"ANTHROPIC_API_KEY": "..."}` stores a key (`null` removes it). Responses only say `secrets file`, `environment` or `not set`.
+- **Setup order:** `PUT /config` (column mapping in `data_spec`) → `POST /upload?purpose=training` → `POST /models/train` (runs in the background; poll `GET /jobs/{id}`) → `POST /models/{id}/promote` → `POST /upload` with the latest readings → `GET /machines`.
+- **Promote** moves a model one step: candidate → 14-day shadow run (or straight to live for the first model) → live. A model that failed a gate is refused (409), except the very first one with `override_failed_gates` and a reason.
+- **Alerts:** one open alert per machine, so the alert id is the machine id. `POST /alerts/{id}/log` works for any machine, so a failure the model missed can be logged too.
+- **Demo:** with `PREDICTOR_DEMO=1` and no site set up, the NASA demo is served, and every response says `"source": "demo-cmapss"`.
+
+Endpoints beyond the original list, which the UI needs for the full flow: `POST /models/train`, `GET /jobs/{id}`, `POST /models/{id}/reject`, `GET /registry/events`, `PUT /registry/machines/{id}`.
+
+**Deploying on Render:** `render.yaml` is a Blueprint (Dashboard → New → Blueprint). It uses the Standard plan (2 GB), because serving plus a training run used about 550 MB in tests, more than Starter's 512 MB. It also uses a 1 GB persistent disk at `/var/data` for settings, keys, data and models. A disk limits the service to one instance. Jobs are held in memory, so a restart during training loses the job record; the model version is only written when training finishes.
+
 ## Using your own data
 
 Use **Admin setup → Equipment and model** in the app. From the command line:
