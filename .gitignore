@@ -8,3 +8,7 @@ data/raw/
 data/uploads/
 artifacts/*.joblib
 .venv/
+# Site-specific settings, keys and data: never committed
+.secrets.env
+config/site.yaml
+data/site/

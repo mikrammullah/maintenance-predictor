@@ -49,6 +49,9 @@ class Predictor:
     healthy_delta_std: pd.Series = field(default=None, repr=False)
     train_rul_mean: float = float("nan")
     oof_threshold_info: dict = field(default_factory=dict)
+    n_failures: int = 0
+    min_failures: int = 0
+    mode_reason: str = ""
 
     # ---------- training ----------
     def fit(self, df: pd.DataFrame, seed: int = 0) -> "Predictor":
