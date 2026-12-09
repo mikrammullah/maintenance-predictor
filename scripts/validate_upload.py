@@ -142,6 +142,20 @@ def _read_file(path: Path, defn: dict, schema: dict, rep: _Report) -> tuple[list
     return header, rows
 
 
+_TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
+
+
+def _ts(raw: str | None) -> datetime | None:
+    """Parse a valid v1 timestamp (UTC, ending in Z). Anything else returns None; the
+    per-cell check has already reported it, so cross-file checks just skip it."""
+    if not raw or not _TS.match(raw):
+        return None
+    try:
+        return datetime.fromisoformat(raw[:-1] + "+00:00")
+    except ValueError:
+        return None
+
+
 def _sha256(p: Path) -> str:
     h = hashlib.sha256()
     with p.open("rb") as fh:
@@ -179,10 +193,9 @@ def validate_package(path: str | Path, with_warnings: bool = False):
     # remaining life in rows.
     times: dict[str, list[datetime]] = defaultdict(list)
     for r in t_rows:
-        try:
-            times[r["machine_id"]].append(datetime.fromisoformat(r["timestamp"].replace("Z", "+00:00")))
-        except (KeyError, ValueError):
-            pass
+        ts = _ts(r.get("timestamp"))
+        if ts is not None and r.get("machine_id"):
+            times[r["machine_id"]].append(ts)
     t_ids = set(times)
     rng = {m: (min(ts), max(ts)) for m, ts in times.items() if ts}
     for m, ts in times.items():
@@ -230,9 +243,8 @@ def validate_package(path: str | Path, with_warnings: bool = False):
         ids_known("failures.csv")
         for r in data["failures.csv"][1]:
             m = r.get("machine_id")
-            try:
-                ts = datetime.fromisoformat(r["timestamp"].replace("Z", "+00:00"))
-            except (KeyError, ValueError):
+            ts = _ts(r.get("timestamp"))
+            if ts is None:
                 continue
             if m in rng and not (rng[m][0] <= ts <= rng[m][1]):
                 rep.err("failures:range", f"failures.csv line {r['_line']}: failure at {r['timestamp']} is outside "

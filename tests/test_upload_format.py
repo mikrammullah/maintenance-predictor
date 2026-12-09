@@ -95,3 +95,10 @@ def test_lone_telemetry_file_is_accepted(pkg):
     errors, warnings = validate_package(pkg / "telemetry.csv", with_warnings=True)
     assert errors == []
     assert any("machines.csv missing" in w for w in warnings)
+
+
+def test_bad_timestamp_is_reported_not_crashed(tmp_path):
+    (tmp_path / "telemetry.csv").write_text(
+        "machine_id,timestamp,v\nA,2015-01-01T00:00:00Z,1\nA,2015-01-01T01:00:00,2\nA,2015-01-01T02:00:00+02:00,3\n")
+    errors = validate_package(tmp_path)
+    assert sum("does not match" in e for e in errors) == 2
