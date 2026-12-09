@@ -119,8 +119,10 @@ def _equipment_tab(site: SiteSettings) -> None:
     if site.min_failures < 10:
         st.warning("Below about 10 failures, failure-prediction scores are mostly luck.")
     mode = "failure prediction" if n_all >= site.min_failures else "anomaly detection only"
-    st.write(f"Failures in the file: **{n_file}**. Added from operator inspections: **{n_all - n_file}**. "
+    st.write(f"Failures in the file: **{n_file}**. Confirmed by operators: **{n_all - n_file}**. "
              f"Result: **{mode}**.")
+    st.caption("Faults found and repaired at inspection don't count: the repair hides when the machine "
+               "would have failed.")
 
     st.markdown("**Warning horizon**")
     site.horizon_steps = int(st.number_input("Warn this many rows (steps) before failure", min_value=1,
@@ -215,14 +217,15 @@ def _provider_tab(site: SiteSettings) -> None:
 
 def _feedback_tab() -> None:
     s = feedback.summary("site")
-    c = st.columns(4)
-    c[0].metric("Inspections logged", s["records"])
-    c[1].metric("Confirmed faults", s["confirmed_faults"])
-    c[2].metric("False alarms", s["false_alarms"])
+    c = st.columns(5)
+    c[0].metric("Records", s["records"])
+    c[1].metric("Failures confirmed", s["failures_confirmed"])
+    c[2].metric("Faults found at inspection", s["faults_found"])
+    c[3].metric("False alarms", s["false_alarms"])
     p = s["alert_precision_from_feedback"]
-    c[3].metric("Inspected alerts that were real", "n/a" if p is None else f"{100 * p:.0f}%")
-    st.caption("Only inspected alerts count, so this share is a rough guide. Confirmed faults count towards the "
-               "failure-record gate on the next retrain.")
+    c[4].metric("Inspected alerts that were real", "n/a" if p is None else f"{100 * p:.0f}%")
+    st.caption("Only inspected alerts count, so the last figure is a rough guide. Only confirmed failures "
+               "count towards the failure-record gate on the next retrain.")
     fb = feedback.list_feedback("site")
     st.dataframe(fb, hide_index=True)
     if len(fb):

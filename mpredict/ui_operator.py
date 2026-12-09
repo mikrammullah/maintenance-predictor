@@ -151,22 +151,23 @@ def render() -> None:
             with st.expander("Exact facts sent to the AI"):
                 st.json(facts)
 
-        st.markdown("**Log an inspection**")
-        st.caption("What you find becomes this site's failure record and is used when the model is retrained.")
+        st.markdown("**Log what happened**")
+        st.caption("This becomes the site's failure record. Confirmed failures are used when the model is retrained.")
         with st.form(f"feedback-{source}-{machine}", clear_on_submit=True):
             outcome = st.radio("Result", list(feedback.OUTCOMES), format_func=feedback.OUTCOMES.get)
-            failure_mode = st.text_input("What was found (required for a fault)", placeholder="e.g. worn bearing")
+            failure_mode = st.text_input("What failed or was found (required unless false alarm)",
+                                         placeholder="e.g. worn bearing")
             action = st.text_input("Action taken", placeholder="e.g. bearing replaced")
             inspector = st.text_input("Inspector name")
             fb_notes = st.text_area("Notes", height=60)
-            if st.form_submit_button("Save inspection"):
+            if st.form_submit_button("Save"):
                 try:
                     feedback.add_feedback(
                         source=source, machine_id=machine, step=int(row["t"]), outcome=outcome,
                         inspector=inspector, failure_mode=failure_mode, action_taken=action, notes=fb_notes,
                         alert=bool(row["alert"]), fail_prob=row.get("fail_prob"), rul_pred=row.get("rul_pred"),
                         anomaly_pct=row["anomaly_pct"])
-                    st.success("Inspection saved.")
+                    st.success("Saved.")
                     past = feedback.list_feedback(source, machine)
                 except ValueError as e:
                     st.error(str(e))

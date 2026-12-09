@@ -1,7 +1,11 @@
-"""Operator feedback on alerts ("inspected: fault found / false alarm").
+"""Operator feedback on alerts, stored append-only in SQLite as the site's failure record.
 
-Stored append-only in SQLite so it becomes the site's failure record over time.
-A confirmed fault is used as a failure label for its machine at that step.
+Three outcomes, kept and counted separately:
+- failure_confirmed: the machine actually failed. Only these become failure labels and
+  count towards the failure-record gate.
+- fault_found: a fault was found at inspection and repaired before failure. The machine's
+  true failure time is unknown, so it is NOT a failure label (it is right-censored).
+- false_alarm: nothing wrong was found.
 """
 from __future__ import annotations
 
@@ -14,7 +18,11 @@ import pandas as pd
 
 from .settings import site_dir
 
-OUTCOMES = {"fault_found": "Fault found", "false_alarm": "No fault (false alarm)"}
+OUTCOMES = {
+    "failure_confirmed": "Failure confirmed (the machine failed)",
+    "fault_found": "Fault found during inspection (repaired before failure)",
+    "false_alarm": "No fault (false alarm)",
+}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS feedback (
@@ -23,7 +31,7 @@ CREATE TABLE IF NOT EXISTS feedback (
     source TEXT NOT NULL,
     machine_id TEXT NOT NULL,
     step INTEGER NOT NULL,
-    outcome TEXT NOT NULL CHECK (outcome IN ('fault_found', 'false_alarm')),
+    outcome TEXT NOT NULL CHECK (outcome IN ('failure_confirmed', 'fault_found', 'false_alarm')),
     failure_mode TEXT,
     action_taken TEXT,
     inspector TEXT NOT NULL,
@@ -43,6 +51,13 @@ def _conn() -> sqlite3.Connection:
     p = db_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(p)
+    old = c.execute("SELECT sql FROM sqlite_master WHERE name='feedback'").fetchone()
+    if old and "failure_confirmed" not in old[0]:  # migrate the two-outcome table from the first version
+        with c:
+            c.execute("ALTER TABLE feedback RENAME TO feedback_v1")
+            c.execute(_SCHEMA)
+            c.execute("INSERT INTO feedback SELECT * FROM feedback_v1")
+            c.execute("DROP TABLE feedback_v1")
     c.execute(_SCHEMA)
     return c
 
@@ -55,7 +70,7 @@ def add_feedback(*, source: str, machine_id, step: int, outcome: str, inspector:
         raise ValueError(f"outcome must be one of {list(OUTCOMES)}")
     if not inspector.strip():
         raise ValueError("Inspector name is required.")
-    if outcome == "fault_found" and not failure_mode.strip():
+    if outcome != "false_alarm" and not failure_mode.strip():
         raise ValueError("Say what was found (the failure mode).")
 
     def f(x):
@@ -86,34 +101,32 @@ def list_feedback(source: str | None = None, machine_id=None) -> pd.DataFrame:
 def summary(source: str) -> dict:
     fb = list_feedback(source)
     on_alerts = fb[fb["alert"] == 1]
-    found = int((on_alerts["outcome"] == "fault_found").sum())
+    found = int(on_alerts["outcome"].isin(["failure_confirmed", "fault_found"]).sum())
     n = len(on_alerts)
+    failed = fb["outcome"] == "failure_confirmed"
     return {
         "records": len(fb),
-        "confirmed_faults": int((fb["outcome"] == "fault_found").sum()),
-        "machines_with_confirmed_fault": int(fb.loc[fb["outcome"] == "fault_found", "machine_id"].nunique()),
+        "failures_confirmed": int(failed.sum()),
+        "machines_with_confirmed_failure": int(fb.loc[failed, "machine_id"].nunique()),
+        "faults_found": int((fb["outcome"] == "fault_found").sum()),
         "false_alarms": int((fb["outcome"] == "false_alarm").sum()),
         "inspected_alerts": n,
-        # Share of inspected alerts that found a real fault. Biased: only inspected alerts count.
+        # Share of inspected alerts with a real problem (failure or fault). Only inspected alerts count.
         "alert_precision_from_feedback": round(found / n, 3) if n else None,
     }
 
 
 def confirmed_failures(source: str) -> pd.DataFrame:
-    """Earliest confirmed fault per machine: columns machine_id, step."""
+    """Earliest confirmed failure per machine: columns machine_id, step. Faults found at
+    inspection are excluded: the repair hid the real failure time."""
     fb = list_feedback(source)
-    fb = fb[fb["outcome"] == "fault_found"]
+    fb = fb[fb["outcome"] == "failure_confirmed"]
     return fb.groupby("machine_id", as_index=False)["step"].min()
 
 
 def apply_feedback_labels(df: pd.DataFrame, failures: pd.DataFrame) -> pd.DataFrame:
-    """Use confirmed faults as failure labels for machines that have no failure label yet.
-
-    A fault found at inspection is treated as the failure point at that step. This is an
-    assumption: the model then learns to warn before an inspection would find the fault,
-    which is earlier than a breakdown. Rows after the fault are left unlabeled.
-    Existing labels are never overwritten.
-    """
+    """Use operator-confirmed failures as failure labels for machines that have no failure
+    label yet. Rows after the failure are left unlabeled. Existing labels are never overwritten."""
     out = df.copy()
     if "rul" not in out:
         out["rul"] = np.nan

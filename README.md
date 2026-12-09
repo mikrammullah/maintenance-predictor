@@ -73,16 +73,14 @@ The AI provider changes nothing about the predictions: the AI only explains the 
 
 ## Two views: operators and admins
 
-**Operator view**: which machine is at risk, how soon, why (the AI explanation), and what to check. Each machine has a **Log an inspection** form: *fault found* (what was found and the action taken) or *false alarm*, with the inspector's name. Records are stored append-only in `data/site/feedback.db`. Recent inspections are passed to the AI as history.
+**Operator view**: which machine is at risk, how soon, why (the AI explanation), and what to check. Each machine has a **Log what happened** form with three outcomes, stored and counted separately: *failure confirmed* (the machine failed), *fault found during inspection* (repaired before it failed), or *false alarm*. Each record holds what was found, the action taken and the inspector's name. Records are stored append-only in `data/site/feedback.db`. Recent inspections are passed to the AI as history.
 
 **Admin setup** (lock it with `ADMIN_PASSWORD`; this keeps operators out on a shared screen, but it is not real access control):
 
 - **Equipment and model**: equipment type, the time between readings, the training CSV and its column mapping, and an optional description per sensor. The AI is given the descriptions so it doesn't guess what `s7` measures.
-- **Failure-record gate**: failure prediction switches on only when the data holds at least *N* machines with a recorded failure (10 by default). Below that, the app runs anomaly detection only and says why. Faults confirmed by operators count towards *N*: each one becomes a failure label for its machine at that step, unless the machine already has a failure label.
+- **Failure-record gate**: failure prediction switches on only when the data holds at least *N* machines with a recorded failure (10 by default). Below that, the app runs anomaly detection only and says why. Only *confirmed failures* count towards *N*. Each one becomes a failure label for its machine at that step, unless the machine already has one. A fault found and repaired at inspection does not count, because the repair hides when the machine would have failed.
 - **Warning horizon**: in rows, with the equivalent time shown. The model is trained for one horizon, so saving a change retrains it. If the settings and the model ever disagree, operators see an error and anomaly scores only, never wrong probabilities.
 - **Inspection records**: counts, the share of inspected alerts that were real faults, and a CSV export.
-
-A fault found at inspection is treated as the failure point. The model then learns to warn before an inspection would find the fault, which is earlier than a breakdown.
 
 ## Using your own data
 

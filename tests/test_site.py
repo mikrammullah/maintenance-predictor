@@ -145,31 +145,38 @@ def test_horizon_is_trained_into_the_model():
 # ---------- operator feedback ----------
 def test_feedback_store_and_labels():
     with pytest.raises(ValueError):
-        feedback.add_feedback(source="site", machine_id="P-1", step=5, outcome="fault_found", inspector="Ana")
+        feedback.add_feedback(source="site", machine_id="P-1", step=5, outcome="failure_confirmed", inspector="Ana")
     with pytest.raises(ValueError):
         feedback.add_feedback(source="site", machine_id="P-1", step=5, outcome="false_alarm", inspector=" ")
-    feedback.add_feedback(source="site", machine_id="P-1", step=50, outcome="fault_found", inspector="Ana",
-                          failure_mode="worn bearing", alert=True, fail_prob=0.9)
-    feedback.add_feedback(source="site", machine_id="P-1", step=40, outcome="fault_found", inspector="Ana",
-                          failure_mode="worn bearing", alert=True)
+    with pytest.raises(ValueError):
+        feedback.add_feedback(source="site", machine_id="P-1", step=5, outcome="broken", inspector="Ana")
+    feedback.add_feedback(source="site", machine_id="P-1", step=50, outcome="failure_confirmed", inspector="Ana",
+                          failure_mode="seized bearing", alert=True, fail_prob=0.9)
+    feedback.add_feedback(source="site", machine_id="P-1", step=40, outcome="failure_confirmed", inspector="Ana",
+                          failure_mode="seized bearing", alert=True)
+    feedback.add_feedback(source="site", machine_id="P-4", step=35, outcome="fault_found", inspector="Ana",
+                          failure_mode="worn bearing", action_taken="replaced", alert=True)
     feedback.add_feedback(source="site", machine_id="P-2", step=30, outcome="false_alarm", inspector="Bo", alert=True)
     feedback.add_feedback(source="demo-cmapss", machine_id="7", step=1, outcome="false_alarm", inspector="Bo")
     s = feedback.summary("site")
-    assert (s["records"], s["confirmed_faults"], s["false_alarms"]) == (3, 2, 1)
-    assert s["alert_precision_from_feedback"] == pytest.approx(2 / 3, abs=1e-3)
+    # The three outcome types are stored and counted separately.
+    assert (s["records"], s["failures_confirmed"], s["faults_found"], s["false_alarms"]) == (4, 2, 1, 1)
+    assert s["alert_precision_from_feedback"] == pytest.approx(3 / 4, abs=1e-3)
     conf = feedback.confirmed_failures("site")
-    assert conf.to_dict("records") == [{"machine_id": "P-1", "step": 40}]
+    assert conf.to_dict("records") == [{"machine_id": "P-1", "step": 40}]  # P-4's repaired fault is not a failure
 
-    df = pd.DataFrame({"machine_id": ["P-1"] * 60 + ["P-3"] * 3, "t": list(range(1, 61)) + [1, 2, 3],
-                       "rul": [float("nan")] * 60 + [2.0, 1.0, 0.0]})
+    df = pd.DataFrame({"machine_id": ["P-1"] * 60 + ["P-3"] * 3 + ["P-4"] * 50,
+                       "t": list(range(1, 61)) + [1, 2, 3] + list(range(1, 51)),
+                       "rul": [float("nan")] * 60 + [2.0, 1.0, 0.0] + [float("nan")] * 50})
     out = feedback.apply_feedback_labels(df, conf)
     p1 = out[out.machine_id == "P-1"].set_index("t")["rul"]
     assert p1[1] == 39 and p1[40] == 0 and p1[41:].isna().all()
     assert out[out.machine_id == "P-3"]["rul"].tolist() == [2.0, 1.0, 0.0]  # existing labels untouched
+    assert out[out.machine_id == "P-4"]["rul"].isna().all()  # repaired: censored, not a failure
     assert count_failures(out) == 2
 
 
-def test_operator_faults_can_open_the_gate():
+def test_only_confirmed_failures_open_the_gate():
     raw = make_pump_fleet(12, seed=5, censored_frac=1.0)  # no machine has a recorded failure
     df = to_canonical(raw, PUMP_SPEC)
     assert count_failures(df) == 0
@@ -177,8 +184,29 @@ def test_operator_faults_can_open_the_gate():
         feedback.add_feedback(source="site", machine_id=mid, step=int(g["t"].max()), outcome="fault_found",
                               inspector="Ana", failure_mode="seal leak")
     labelled = feedback.apply_feedback_labels(df, feedback.confirmed_failures("site"))
+    assert count_failures(labelled) == 0 and not train(labelled, PUMP_SPEC, min_failures=10).has_labels
+    for mid, g in df.groupby("machine_id"):
+        feedback.add_feedback(source="site", machine_id=mid, step=int(g["t"].max()), outcome="failure_confirmed",
+                              inspector="Ana", failure_mode="seal failure")
+    labelled = feedback.apply_feedback_labels(df, feedback.confirmed_failures("site"))
     assert count_failures(labelled) == 12
     assert train(labelled, PUMP_SPEC, min_failures=10).has_labels
+
+
+def test_old_feedback_table_is_migrated(isolated_site):
+    import sqlite3
+
+    p = feedback.db_path()
+    p.parent.mkdir(parents=True)
+    c = sqlite3.connect(p)
+    c.execute(feedback._SCHEMA.replace("'failure_confirmed', ", ""))
+    c.execute("INSERT INTO feedback (created_at, source, machine_id, step, outcome, inspector) "
+              "VALUES ('t', 'site', 'P-1', 3, 'false_alarm', 'Bo')")
+    c.commit()
+    c.close()
+    feedback.add_feedback(source="site", machine_id="P-1", step=9, outcome="failure_confirmed", inspector="Ana",
+                          failure_mode="seized")
+    assert feedback.summary("site")["records"] == 2
 
 
 # ---------- the app ----------
@@ -206,12 +234,13 @@ def test_operator_can_log_an_inspection(isolated_site, monkeypatch):
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=180).run()
     assert not at.exception
     inputs = {t.label: t for t in at.text_input}
-    inputs["What was found (required for a fault)"].set_value("HPC degradation")
+    next(r for r in at.radio if r.label == "Result").set_value("failure_confirmed")
+    inputs["What failed or was found (required unless false alarm)"].set_value("HPC degradation")
     inputs["Inspector name"].set_value("Ana")
     at.button[-1].click().run()  # the form's submit button is last
     assert not at.exception
-    assert any("Inspection saved" in s.value for s in at.success)
-    assert feedback.summary("demo-cmapss")["confirmed_faults"] == 1
+    assert any("Saved" in s.value for s in at.success)
+    assert feedback.summary("demo-cmapss")["failures_confirmed"] == 1
 
 
 def test_admin_save_and_retrain_then_operator_sees_site(isolated_site, monkeypatch):
