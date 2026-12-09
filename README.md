@@ -79,8 +79,52 @@ The AI provider changes nothing about the predictions: the AI only explains the 
 
 - **Equipment and model**: equipment type, the time between readings, the training CSV and its column mapping, and an optional description per sensor. The AI is given the descriptions so it doesn't guess what `s7` measures.
 - **Failure-record gate**: failure prediction switches on only when the data holds at least *N* machines with a recorded failure (10 by default). Below that, the app runs anomaly detection only and says why. Only *confirmed failures* count towards *N*. Each one becomes a failure label for its machine at that step, unless the machine already has one. A fault found and repaired at inspection does not count, because the repair hides when the machine would have failed.
-- **Warning horizon**: in rows, with the equivalent time shown. The model is trained for one horizon, so saving a change retrains it. If the settings and the model ever disagree, operators see an error and anomaly scores only, never wrong probabilities.
+- **Warning horizon**: in rows, with the equivalent time shown. The model is trained for one horizon, so saving a change trains a new version. If the settings and the model ever disagree, operators see an error and anomaly scores only, never wrong probabilities.
+- **Model versions**: see "How the app learns" below.
+- **Machines and changes**: each machine's type, and the log of sensor swaps, recalibrations and firmware updates.
+- **AI memory and prompts**: import past work orders, see the cases the AI can cite, and pick the prompt version.
 - **Inspection records**: counts, the share of inspected alerts that were real faults, and a CSV export.
+
+## How the app learns (and what stops it learning the wrong thing)
+
+The ML model learns; the AI does not. The AI is never fine-tuned. It is shown the most similar past cases and may cite them.
+
+1. **Data versions.** Each training run snapshots the data (operator-confirmed failures included) as an immutable version (`d0001`, `d0002`...).
+2. **Frozen test machines.** 20% of machines are held out once and never trained on. Every version is scored on the same machines, so versions can be compared.
+3. **Challenger vs champion.** A new version must pass automatic gates on those machines:
+   no leakage; recall at least 0.85 and not below the live model; precision at least 0.60 and at most 0.03 below the live model; median warning at least half the horizon and not shorter than the live model's; no machine type losing more than 5 points of recall; and an anomaly-only model can never replace a failure predictor. A failed gate rejects it.
+4. **Admin approval, then a 14-day shadow run.** The approved challenger scores the same data as the live model, without operators seeing it. If it misses a confirmed failure the live model warned about, it cannot be promoted. An admin promotes it (or ends the shadow run early, with a recorded reason).
+5. **Rollback** to the previous live model is one button. Every action is in an append-only history.
+6. **Retraining is suggested, never automatic**: 5 new confirmed failures, drift on machines, a fleet-wide sensor shift (PSI above 0.25), a dataset older than 30 days, or more than half of inspected alerts being false alarms.
+
+**Sensor drift.** Each sensor is predicted from the other sensors. Normal wear moves sensors together, so it leaves the error small. One sensor jumping on its own (a swap, a recalibration, a fault) does not. Per machine, the app then picks a mode, and some prediction always keeps running:
+
+| Mode | When | What runs |
+|---|---|---|
+| Normal | no drift | the live model |
+| Re-baselining | a logged change, for 30 rows | a model without that sensor; afterwards the jump is learned and removed |
+| Low confidence | one sensor drifts, nothing logged | a model without that sensor |
+| Unverified | two or more sensors drift | anomaly detection only |
+| Shadow | the machine's type was not in the training data | predictions logged, alerts not shown |
+
+**AI memory.** A confirmed failure or fault logged by an operator becomes a case (`CASE-n`); imported work orders become `WO-...`. Cases are matched on the same machine, the same type, and the same sensors moving in the same direction. Explanations are checked twice: every number must come from the model's output, and every case id must be one the AI was shown. If either check fails, operators see a fixed-template explanation built only from the facts, and the rejected text is kept for the admin. Prompts are versioned files in `prompts/`; `v2` asks the AI to cite past cases.
+
+### Results of the learning-loop checks
+
+`python scripts/drift_eval.py` (C-MAPSS, 20 held-out engines, 60 injected step shifts per size, one sensor at a time; C-MAPSS has no clock, so 24 rows stands in for "one day"):
+
+| Shift size | Caught within 24 rows (pass: 90%) | Median delay | Other sensors wrongly flagged too | Logged shifts that raised an alarm (pass: 0) |
+|---|---|---|---|---|
+| 1 sd | 80% (fail) | 10.5 rows | 5% | 0 |
+| 1.5 sd | 90% | 7.5 rows | 2% | 0 |
+| 2 sd | 97% | 6 rows | 3% | 0 |
+| 3 sd | 100% | 5 rows | 0% | 0 |
+
+No drift alarm was raised on any untouched held-out engine. Shifts smaller than about 1.5 standard deviations are not reliably caught. On the synthetic pumps in the tests, 1 of 20 logged shifts was still flagged about 90 rows later, where the learned offset was slightly off.
+
+`python scripts/retrain_eval.py` (C-MAPSS, 20 frozen test engines): the first model scored recall 0.945, precision 0.936, median warning 28 cycles, and went live after approval. A deliberately worse model (failure dates recorded 40 cycles early) was **rejected** by the precision gate (0.417), and the live model did not change. A retrain with a new seed passed the gates, with a warning that its gain was smaller than the uncertainty. It went through shadow and promotion, and **rollback** restored the first model.
+
+**Not tested:** prompt `v2` with a real AI, because there was no API key in the test environment. Its checks were tested against a fake server. Run `python scripts/prompt_eval.py` with a key before switching to `v2`. The learning loop has not run on real repairs: C-MAPSS has none.
 
 ## Using your own data
 

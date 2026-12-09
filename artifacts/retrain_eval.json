@@ -1,0 +1,184 @@
+{
+  "first_model": {
+    "id": "m0001",
+    "status": "candidate",
+    "metrics": {
+      "machines": 20,
+      "labelled_rows": 4230,
+      "failed_machines": 20,
+      "horizon": 30,
+      "mode": "failure prediction",
+      "recall": 0.9451612903225807,
+      "precision": 0.9361022364217252,
+      "positive_rows": 620,
+      "median_lead": 28.0,
+      "missed_machines": 0,
+      "recall_ci90": [
+        0.9145161290322581,
+        0.9709677419354839
+      ]
+    },
+    "gates": [
+      [
+        "No leakage",
+        "pass"
+      ],
+      [
+        "Catch rate",
+        "pass"
+      ],
+      [
+        "False alarms",
+        "pass"
+      ],
+      [
+        "Warning time",
+        "pass"
+      ],
+      [
+        "No type regression",
+        "not measurable"
+      ],
+      [
+        "Shadow run",
+        "pending"
+      ],
+      [
+        "Admin sign-off",
+        "pending"
+      ]
+    ],
+    "after_approval": "live"
+  },
+  "worse_model": {
+    "id": "m0002",
+    "status": "rejected",
+    "metrics": {
+      "machines": 20,
+      "labelled_rows": 4230,
+      "failed_machines": 20,
+      "horizon": 30,
+      "mode": "failure prediction",
+      "recall": 1.0,
+      "precision": 0.4169468728984533,
+      "positive_rows": 620,
+      "median_lead": 72.5,
+      "missed_machines": 0,
+      "recall_ci90": [
+        1.0,
+        1.0
+      ]
+    },
+    "failed_gates": [
+      "False alarms: precision 0.417 vs champion 0.936"
+    ],
+    "live_after": "m0001",
+    "pass": true
+  },
+  "retrain": {
+    "id": "m0003",
+    "status": "candidate",
+    "warning": "The recall gain is smaller than the uncertainty on this small test set; the challenger is not clearly better.",
+    "gates": [
+      [
+        "No leakage",
+        "pass",
+        "20 frozen test machines, none in training"
+      ],
+      [
+        "Catch rate",
+        "pass",
+        "recall 0.958 vs champion 0.945; 90% range 0.94-0.98"
+      ],
+      [
+        "False alarms",
+        "pass",
+        "precision 0.927 vs champion 0.936"
+      ],
+      [
+        "Warning time",
+        "pass",
+        "median 28 steps (minimum 15) vs champion 28"
+      ],
+      [
+        "No type regression",
+        "not measurable",
+        "no comparable champion or no machine types registered"
+      ],
+      [
+        "Shadow run",
+        "pending",
+        "14 days after approval"
+      ],
+      [
+        "Admin sign-off",
+        "pending",
+        "waiting for an admin"
+      ]
+    ],
+    "after_approval": "shadow",
+    "live_after_promote": "m0003"
+  },
+  "rollback": {
+    "restored": "m0001",
+    "pass": true
+  },
+  "history": [
+    {
+      "at": "2026-12-09T06:45:51+00:00",
+      "action": "trained",
+      "model": "m0001",
+      "by": "eval",
+      "reason": "passed automatic gates"
+    },
+    {
+      "at": "2026-12-09T06:45:51+00:00",
+      "action": "approved",
+      "model": "m0001",
+      "by": "eval-admin",
+      "reason": "baseline"
+    },
+    {
+      "at": "2026-12-09T06:45:51+00:00",
+      "action": "promoted",
+      "model": "m0001",
+      "by": "eval-admin",
+      "reason": "first model"
+    },
+    {
+      "at": "2026-12-09T06:46:09+00:00",
+      "action": "rejected",
+      "model": "m0002",
+      "by": "eval",
+      "reason": "failed automatic gates"
+    },
+    {
+      "at": "2026-12-09T06:46:22+00:00",
+      "action": "trained",
+      "model": "m0003",
+      "by": "eval",
+      "reason": "passed automatic gates"
+    },
+    {
+      "at": "2026-12-09T06:46:22+00:00",
+      "action": "approved_to_shadow",
+      "model": "m0003",
+      "by": "eval-admin",
+      "reason": "seed change"
+    },
+    {
+      "at": "2026-12-09T06:46:22+00:00",
+      "action": "promoted",
+      "model": "m0003",
+      "by": "eval-admin",
+      "reason": "eval script: end shadow early"
+    },
+    {
+      "at": "2026-12-09T06:46:22+00:00",
+      "action": "rolled_back",
+      "model": "m0001",
+      "by": "eval-admin",
+      "reason": "eval script: test rollback"
+    }
+  ]
+}

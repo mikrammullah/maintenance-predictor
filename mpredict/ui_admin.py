@@ -13,9 +13,9 @@ from urllib.parse import urlparse
 import pandas as pd
 import streamlit as st
 
-from . import feedback, llm
+from . import feedback, lifecycle, llm, memory, registry
 from .data import DataSpec, quality_report, to_canonical
-from .pipeline import count_failures, train
+from .pipeline import count_failures
 from .settings import KEY_VARS, SiteSettings, secret_source, set_secret, site_dir
 
 UNITS = ["seconds", "minutes", "hours", "days", "cycles"]
@@ -129,24 +129,137 @@ def _equipment_tab(site: SiteSettings) -> None:
                                              value=int(site.horizon_steps)))
     st.caption(f"= {site.horizon_steps * site.sample_interval:g} {site.sample_unit}. The model is trained for this "
                "window, so saving a change retrains it.")
-    model_path = site_dir() / "model.joblib"
+    st.caption("Saving trains a new model version. It goes live only after it passes the automatic checks "
+               "and you approve it under Model versions.")
+    who = st.text_input("Your name (recorded with the new version)", key="train-by")
 
-    if st.button("Save settings and retrain", type="primary"):
-        with st.spinner("Training..."):
-            try:
-                pred = train(labelled, spec, horizon=site.horizon_steps, min_failures=site.min_failures)
-            except Exception as e:
-                st.error(f"Training failed, nothing was saved: {e}")
-                return
+    if st.button("Save settings and train a new version", type="primary"):
+        if not who.strip():
+            st.error("Enter your name first.")
+            return
         site_dir().mkdir(parents=True, exist_ok=True)
         raw.to_csv(saved, index=False)
-        pred.save(model_path)
         site.data_spec = spec_kw
         site.sensor_descriptions = {r.sensor: r.description for r in desc.itertuples() if str(r.description).strip()}
         site.save()
-        st.success(f"Saved and retrained. {pred.mode_reason}")
-        st.caption("The model was trained on all of this data; its accuracy on your equipment is not yet measured. "
-                   "Hold out whole machines and adapt scripts/evaluate.py before relying on it.")
+        with st.spinner("Training and checking against the frozen test machines..."):
+            try:
+                version = lifecycle.snapshot_dataset(labelled, spec_kw, by=who)
+                mid = lifecycle.train_challenger(version, site, by=who, types=registry.machine_types("site"))
+            except Exception as e:
+                st.error(f"Training failed, no model version was created: {e}")
+                return
+        rep = lifecycle.report(mid)
+        msg = f"Trained {mid} on dataset {version}. {rep['mode_reason']}"
+        (st.success if rep["status"] == "candidate" else st.error)(
+            msg + (" It passed the automatic checks: approve it under Model versions." if rep["status"] == "candidate"
+                   else " It failed an automatic check and was rejected: see Model versions."))
+
+
+def _gates_table(rep: dict) -> None:
+    st.dataframe(pd.DataFrame(rep["gates"])[["n", "gate", "status", "detail"]], hide_index=True,
+                 use_container_width=True)
+
+
+def _models_tab() -> None:
+    stt = lifecycle.state()
+    c = st.columns(2)
+    c[0].metric("Live model", stt["live"] or "none")
+    c[1].metric("In shadow run", stt["shadow"] or "none")
+    reasons = lifecycle.retrain_reasons()
+    if reasons:
+        st.info("Retraining is suggested: " + "; ".join(reasons) + ".")
+    models = lifecycle.list_models()
+    if not models:
+        st.info("No model versions yet. Train one under Equipment and model.")
+        return
+    st.dataframe(pd.DataFrame([{"model": m["model"], "status": m["status"], "dataset": m["dataset"],
+                                "created": m["created_at"], "by": m["by"],
+                                "recall": m["challenger_metrics"].get("recall"),
+                                "precision": m["challenger_metrics"].get("precision"),
+                                "median warning (steps)": m["challenger_metrics"].get("median_lead")}
+                               for m in reversed(models)]).round(3), hide_index=True, use_container_width=True)
+    mid = st.selectbox("Model version", [m["model"] for m in reversed(models)])
+    rep = lifecycle.report(mid)
+    st.write(f"**{mid}**: {rep['status']}. {rep['mode_reason']}")
+    if rep.get("warning"):
+        st.warning(rep["warning"])
+    _gates_table(rep)
+    who = st.text_input("Your name", key="model-by")
+    why = st.text_input("Reason (recorded)", key="model-why")
+    b = st.columns(4)
+    try:
+        if rep["status"] == "candidate" and b[0].button("Approve"):
+            st.success(f"{mid} is now {lifecycle.approve(mid, who, why)}.")
+        if rep["status"] == "rejected" and stt["live"] is None and b[0].button("Approve anyway (no model is live yet)"):
+            st.success(f"{mid} is now {lifecycle.approve(mid, who, why, override_failed_gates=True)}.")
+        if rep["status"] in ("candidate", "shadow") and b[1].button("Reject"):
+            lifecycle.reject(mid, who, why)
+            st.success(f"{mid} rejected.")
+        if rep["status"] == "shadow":
+            chk = lifecycle.shadow_check(mid)
+            st.caption(f"Shadow run until {rep['shadow_until']}. {chk['detail']}.")
+            if b[2].button("Promote to live"):
+                lifecycle.promote(mid, who, why)
+                st.success(f"{mid} is live.")
+            if b[3].button("End shadow early and promote"):
+                lifecycle.promote(mid, who, why, override_shadow=True)
+                st.success(f"{mid} is live.")
+        if stt["live"] and st.button("Roll back to the previous live model"):
+            st.success(f"{lifecycle.rollback(who, why)} is live again.")
+    except ValueError as e:
+        st.error(str(e))
+    with st.expander("History"):
+        st.dataframe(pd.DataFrame(stt["history"]), hide_index=True)
+
+
+def _machines_tab() -> None:
+    st.markdown("**Machine types.** A machine whose type was not in the training data runs in shadow: "
+                "its alerts are logged but not shown until a model trained with that type is approved.")
+    with st.form("register-machine", clear_on_submit=True):
+        c = st.columns(2)
+        mid = c[0].text_input("Machine id")
+        mtype = c[1].text_input("Machine type", placeholder="e.g. pump-model-A")
+        if st.form_submit_button("Save machine type"):
+            try:
+                registry.register_machine("site", mid.strip(), mtype)
+                st.success("Saved.")
+            except ValueError as e:
+                st.error(str(e))
+    types = registry.machine_types("site")
+    if types:
+        st.dataframe(pd.DataFrame(types.items(), columns=["machine", "type"]), hide_index=True)
+    st.markdown("**Logged changes** (sensor swaps, recalibrations, firmware updates). A logged change is "
+                f"re-baselined over {registry.REBASELINE_STEPS} rows instead of raising a drift alarm. "
+                "Operators log changes from the operator view.")
+    ev = registry.change_events("site")
+    st.dataframe(ev, hide_index=True)
+
+
+def _memory_tab(site: SiteSettings) -> None:
+    st.markdown("**AI memory.** Confirmed findings logged by operators become cases. The AI is shown the most "
+                "similar past cases and may cite them by id; an id it invents makes the app show a fixed-template "
+                "explanation instead.")
+    up = st.file_uploader("Import past work orders (CSV: wo_id, machine_id, failure_mode; optional action, "
+                          "symptoms like 's7:+;s12:-')", type="csv", key="wo-upload")
+    if up is not None and st.button("Import work orders"):
+        try:
+            n = memory.import_work_orders(pd.read_csv(io.BytesIO(up.getvalue())), "site",
+                                          registry.machine_types("site"))
+            st.success(f"Imported {n} work orders.")
+        except ValueError as e:
+            st.error(str(e))
+    st.dataframe(memory.list_cases("site"), hide_index=True)
+    st.markdown("**Prompt version.** Compare versions with `python scripts/prompt_eval.py` before switching.")
+    versions = llm.prompt_versions()
+    v = st.selectbox("Prompt used for explanations", versions,
+                     index=versions.index(site.prompt_version) if site.prompt_version in versions else 0)
+    with st.expander("Show prompt"):
+        st.code(llm.load_prompt(v), language=None)
+    if st.button("Save prompt version"):
+        site.prompt_version = v
+        site.save()
+        st.success(f"Explanations now use prompt {v}.")
 
 
 def _provider_tab(site: SiteSettings) -> None:
@@ -208,10 +321,13 @@ def _provider_tab(site: SiteSettings) -> None:
             st.error(f"Failed: {r['error']}")
         else:
             st.success("The AI answered.")
-            st.markdown(r["text"])
-            if r["unsupported_numbers"]:
-                st.error(f"Invented numbers found: {', '.join(r['unsupported_numbers'])}")
+            if r["fallback_used"]:
+                st.error("The AI's text failed the check (invented: "
+                         + ", ".join(r["unsupported_numbers"] + r["unsupported_case_ids"])
+                         + "). Operators would see the fixed-template text instead. The AI wrote:")
+                st.text(r["llm_text_rejected"])
             else:
+                st.markdown(r["text"])
                 st.caption("Number check passed: every number came from the test facts.")
 
 
@@ -237,10 +353,17 @@ def render() -> None:
     if not _unlocked():
         return
     site = SiteSettings.load() or SiteSettings()
-    t1, t2, t3 = st.tabs(["Equipment and model", "AI provider", "Inspection records"])
+    t1, t2, t3, t4, t5, t6 = st.tabs(["Equipment and model", "Model versions", "Machines and changes",
+                                      "AI provider", "AI memory and prompts", "Inspection records"])
     with t1:
         _equipment_tab(site)
     with t2:
-        _provider_tab(SiteSettings.load() or site)
+        _models_tab()
     with t3:
+        _machines_tab()
+    with t4:
+        _provider_tab(SiteSettings.load() or site)
+    with t5:
+        _memory_tab(SiteSettings.load() or site)
+    with t6:
         _feedback_tab()

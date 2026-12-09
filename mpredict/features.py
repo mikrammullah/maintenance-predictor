@@ -30,6 +30,9 @@ def build_features(df: pd.DataFrame, sensors: list[str], window: int = WINDOW) -
     rolling mean versus that machine's own baseline (mean of its first BASELINE_STEPS rows).
     Plus `t` (machine age in steps).
     """
+    if not df.index.is_unique:
+        raise ValueError("Rows need a unique index.")
+    order = df.index
     df = df.sort_values(["machine_id", "t"])
     parts = []
     for _, g in df.groupby("machine_id", sort=False):
@@ -42,7 +45,8 @@ def build_features(df: pd.DataFrame, sensors: list[str], window: int = WINDOW) -
         base = x.iloc[:BASELINE_STEPS].mean()
         delta = (roll.mean() - base).add_suffix("__delta")
         parts.append(pd.concat([g[["t"]], mean, std, slope, delta], axis=1))
-    return pd.concat(parts).loc[df.index]
+    # Same row order as the input: callers pair these rows with df's columns by position.
+    return pd.concat(parts).loc[order]
 
 
 def feature_columns(sensors: list[str]) -> list[str]:

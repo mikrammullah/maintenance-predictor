@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from conftest import _FakeServer
 
-from mpredict import feedback, llm
+from mpredict import feedback, lifecycle, llm
 from mpredict.data import DataSpec, to_canonical
 from mpredict.pipeline import count_failures, train
 from mpredict.settings import SiteSettings, secret_source, set_secret
@@ -17,16 +18,6 @@ from mpredict.synthetic import make_pump_fleet
 
 ROOT = Path(__file__).resolve().parent.parent
 PUMP_SPEC = DataSpec.from_yaml(ROOT / "config" / "example_pumps.yaml")
-
-
-@pytest.fixture(autouse=True)
-def isolated_site(tmp_path, monkeypatch):
-    monkeypatch.setenv("MP_SITE_DIR", str(tmp_path / "site"))
-    monkeypatch.setenv("MP_SETTINGS_FILE", str(tmp_path / "site.yaml"))
-    monkeypatch.setenv("MP_SECRETS_FILE", str(tmp_path / ".secrets.env"))
-    for v in ["LLM_PROVIDER", "LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY", "ADMIN_PASSWORD"]:
-        monkeypatch.delenv(v, raising=False)
-    return tmp_path
 
 
 # ---------- settings and keys ----------
@@ -62,42 +53,11 @@ def test_site_settings_choose_the_provider(isolated_site, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
     assert llm.current_config()["provider"] == "gemini"
     SiteSettings(llm_provider="openai_compatible", llm_model="m", llm_base_url="http://h/v1").save()
-    assert llm.current_config() == {"provider": "openai_compatible", "model": "m", "base_url": "http://h/v1"}
+    assert llm.current_config() == {"provider": "openai_compatible", "model": "m", "base_url": "http://h/v1",
+                                   "prompt_version": "v1"}
 
 
-# ---------- OpenAI-compatible adapter against a fake server ----------
-class _FakeServer(BaseHTTPRequestHandler):
-    reply = ""
-    seen: list = []
-
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        _FakeServer.seen.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
-        out = json.dumps({"id": "x", "object": "chat.completion", "created": 0, "model": body["model"],
-                          "choices": [{"index": 0, "finish_reason": "stop",
-                                       "message": {"role": "assistant", "content": _FakeServer.reply}}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(out)))
-        self.end_headers()
-        self.wfile.write(out)
-
-    def log_message(self, *a):
-        pass
-
-
-@pytest.fixture
-def fake_llm_server(monkeypatch):
-    for v in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"]:
-        monkeypatch.delenv(v, raising=False)
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
-    srv = HTTPServer(("127.0.0.1", 0), _FakeServer)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    _FakeServer.seen = []
-    yield f"http://127.0.0.1:{srv.server_port}/v1"
-    srv.shutdown()
-
-
+# ---------- OpenAI-compatible adapter (fake server in conftest.py) ----------
 def test_openai_compatible_adapter_and_number_check(fake_llm_server):
     _FakeServer.reply = "SUMMARY: high risk, probability 0.91, about 12 steps left. Bearing at 88 C."
     cfg = {"provider": "openai_compatible", "model": "llama3.1:8b", "base_url": fake_llm_server}
@@ -105,6 +65,7 @@ def test_openai_compatible_adapter_and_number_check(fake_llm_server):
     r = llm.explain(facts, config=cfg)
     assert r["error"] is None and r["text"].startswith("SUMMARY")
     assert r["unsupported_numbers"] == ["88"]  # the check runs on every provider
+    assert r["fallback_used"] and "88" not in r["text"] and "88" in r["llm_text_rejected"]
     req = _FakeServer.seen[-1]
     assert req["path"] == "/v1/chat/completions" and req["body"]["model"] == "llama3.1:8b"
     assert req["body"]["messages"][0]["role"] == "system"
@@ -223,7 +184,7 @@ def test_admin_page_renders_and_asks_for_password(isolated_site, monkeypatch):
     at.sidebar.radio[0].set_value("Admin setup").run()
     assert not at.tabs  # locked
     at.text_input[0].set_value("pw").run()
-    assert not at.exception and len(at.tabs) == 3
+    assert not at.exception and len(at.tabs) == 6
 
 
 @pytest.mark.skipif(not (ROOT / "artifacts" / "model_fd001.joblib").exists(), reason="run scripts/evaluate.py first")
@@ -257,11 +218,15 @@ def test_admin_save_and_retrain_then_operator_sees_site(isolated_site, monkeypat
     at.sidebar.radio[0].set_value("Admin setup").run()
     horizon = next(n for n in at.number_input if n.label.startswith("Warn this many"))
     horizon.set_value(24).run()
-    next(b for b in at.button if b.label == "Save settings and retrain").click().run()
+    next(t for t in at.text_input if t.label.startswith("Your name (recorded")).set_value("Ana").run()
+    next(b for b in at.button if b.label == "Save settings and train a new version").click().run()
     assert not at.exception
-    assert any("failure prediction on" in s.value for s in at.success)
+    msgs = [m.value for m in list(at.success) + list(at.error)]
+    assert any("Trained m0001" in m and "failure prediction on" in m for m in msgs), msgs
     saved = SiteSettings.load()
-    assert saved.horizon_steps == 24 and (site / "model.joblib").exists()
+    assert saved.horizon_steps == 24 and lifecycle.state()["live"] is None  # nothing live until approved
+    lifecycle.approve("m0001", "Ana", "first model", override_failed_gates=True)
+    assert lifecycle.state()["live"] == "m0001"
 
     # Settings changed by hand without retraining: operators get a clear error, not wrong alerts.
     saved.horizon_steps = 30
