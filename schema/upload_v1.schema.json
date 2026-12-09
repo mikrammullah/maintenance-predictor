@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mikrammullah/maintenance-predictor/schema/upload_v1.schema.json",
+  "title": "Maintenance predictor upload format v1",
+  "description": "One JSON Schema per CSV file, describing ONE ROW of that file after parsing (empty cell = null). Only telemetry.csv is required. scripts/validate_upload.py applies these rules plus the cross-file rules in docs/upload_format.md. Keywords used: type, required, properties, additionalProperties, enum, pattern, minimum, minLength.",
+  "x-schema-version": "1.0",
+  "$defs": {
+    "machine_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+    "timestamp": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"},
+    "telemetry": {
+      "x-file": "telemetry.csv",
+      "x-required-file": true,
+      "x-key": ["machine_id", "timestamp"],
+      "description": "Wide format: one row per machine per reading. Every column not named below is a sensor and must be numeric or empty (missing). At least one sensor column is required.",
+      "type": "object",
+      "required": ["machine_id", "timestamp"],
+      "properties": {
+        "machine_id": {"$ref": "#/$defs/machine_id"},
+        "timestamp": {"$ref": "#/$defs/timestamp"},
+        "failed": {"type": "integer", "enum": [0, 1]}
+      },
+      "additionalProperties": {"type": ["number", "null"]}
+    },
+    "machines": {
+      "x-file": "machines.csv",
+      "x-key": ["machine_id"],
+      "type": "object",
+      "required": ["machine_id", "machine_type"],
+      "properties": {
+        "machine_id": {"$ref": "#/$defs/machine_id"},
+        "machine_type": {"type": "string", "minLength": 1},
+        "model": {"type": ["string", "null"]},
+        "age_years": {"type": ["number", "null"], "minimum": 0},
+        "source": {"type": ["string", "null"]},
+        "source_machine_id": {"type": ["string", "null"]}
+      },
+      "additionalProperties": {"type": ["string", "number", "null"]}
+    },
+    "sensors": {
+      "x-file": "sensors.csv",
+      "x-key": ["sensor"],
+      "type": "object",
+      "required": ["sensor", "unit"],
+      "properties": {
+        "sensor": {"type": "string", "minLength": 1},
+        "unit": {"type": "string", "minLength": 1, "description": "Use 'unknown' when the unit is not known. Never guess."},
+        "description": {"type": ["string", "null"]},
+        "source_column": {"type": ["string", "null"]}
+      },
+      "additionalProperties": {"type": ["string", "number", "null"]}
+    },
+    "failures": {
+      "x-file": "failures.csv",
+      "x-key": ["machine_id", "timestamp", "component"],
+      "description": "Confirmed failures only. Faults found and repaired at inspection, and false alarms, are not failures.",
+      "type": "object",
+      "required": ["machine_id", "timestamp", "outcome"],
+      "properties": {
+        "machine_id": {"$ref": "#/$defs/machine_id"},
+        "timestamp": {"$ref": "#/$defs/timestamp"},
+        "component": {"type": ["string", "null"]},
+        "outcome": {"type": "string", "enum": ["failure_confirmed"]}
+      },
+      "additionalProperties": {"type": ["string", "number", "null"]}
+    },
+    "maintenance": {
+      "x-file": "maintenance.csv",
+      "x-key": ["machine_id", "timestamp", "component"],
+      "type": "object",
+      "required": ["machine_id", "timestamp", "component", "reason"],
+      "properties": {
+        "machine_id": {"$ref": "#/$defs/machine_id"},
+        "timestamp": {"$ref": "#/$defs/timestamp"},
+        "component": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "enum": ["scheduled", "failure_repair", "inspection_finding", "unknown"]}
+      },
+      "additionalProperties": {"type": ["string", "number", "null"]}
+    },
+    "errors": {
+      "x-file": "errors.csv",
+      "x-key": ["machine_id", "timestamp", "error_code"],
+      "type": "object",
+      "required": ["machine_id", "timestamp", "error_code"],
+      "properties": {
+        "machine_id": {"$ref": "#/$defs/machine_id"},
+        "timestamp": {"$ref": "#/$defs/timestamp"},
+        "error_code": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": {"type": ["string", "number", "null"]}
+    }
+  }
+}
