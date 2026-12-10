@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .data import next_failure_rul
 from .settings import site_dir
 
 OUTCOMES = {
@@ -117,23 +118,30 @@ def summary(source: str) -> dict:
 
 
 def confirmed_failures(source: str) -> pd.DataFrame:
-    """Earliest confirmed failure per machine: columns machine_id, step. Faults found at
-    inspection are excluded: the repair hid the real failure time."""
+    """Every confirmed failure: columns machine_id, step (one row per distinct failure).
+    A machine can fail, be repaired, and fail again. Faults found at inspection are
+    excluded: the repair hid the real failure time."""
     fb = list_feedback(source)
     fb = fb[fb["outcome"] == "failure_confirmed"]
-    return fb.groupby("machine_id", as_index=False)["step"].min()
+    return (fb[["machine_id", "step"]].drop_duplicates()
+            .sort_values(["machine_id", "step"]).reset_index(drop=True))
 
 
 def apply_feedback_labels(df: pd.DataFrame, failures: pd.DataFrame) -> pd.DataFrame:
-    """Use operator-confirmed failures as failure labels for machines that have no failure
-    label yet. Rows after the failure are left unlabeled. Existing labels are never overwritten."""
+    """Add operator-confirmed failures as failure labels. Each unlabelled row gets the steps
+    to the next failure, whether that failure is in the data already (rul == 0) or confirmed
+    by an operator. Rows after a machine's last failure stay unlabelled. Existing labels are
+    never overwritten."""
     out = df.copy()
     if "rul" not in out:
         out["rul"] = np.nan
-    for mid, step in zip(failures["machine_id"].astype(str), failures["step"]):
-        m = out["machine_id"].astype(str) == mid
-        if not m.any() or out.loc[m, "rul"].notna().any():
+    mids = out["machine_id"].astype(str)
+    for mid, steps in failures.groupby(failures["machine_id"].astype(str))["step"]:
+        m = mids == mid
+        if not m.any():
             continue
-        r = step - out.loc[m, "t"]
-        out.loc[m, "rul"] = r.where(r >= 0)
+        g = out.loc[m]
+        known = g.loc[g["rul"] == 0, "t"].to_numpy()
+        new = next_failure_rul(g["t"].to_numpy(), np.concatenate([known, steps.to_numpy()]))
+        out.loc[m, "rul"] = g["rul"].where(g["rul"].notna(), new)
     return out

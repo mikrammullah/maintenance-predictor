@@ -78,7 +78,7 @@ The AI provider changes nothing about the predictions: the AI only explains the 
 **Admin setup** (lock it with `ADMIN_PASSWORD`; this keeps operators out on a shared screen, but it is not real access control):
 
 - **Equipment and model**: equipment type, the time between readings, the training CSV and its column mapping, and an optional description per sensor. The AI is given the descriptions so it doesn't guess what `s7` measures.
-- **Failure-record gate**: failure prediction switches on only when the data holds at least *N* machines with a recorded failure (10 by default). Below that, the app runs anomaly detection only and says why. Only *confirmed failures* count towards *N*. Each one becomes a failure label for its machine at that step, unless the machine already has one. A fault found and repaired at inspection does not count, because the repair hides when the machine would have failed.
+- **Failure-record gate**: failure prediction switches on only when the data holds at least *N* machines with a recorded failure (10 by default). Below that, the app runs anomaly detection only and says why. Only *confirmed failures* count towards *N*. Each one becomes a failure label at that step. A machine can fail, be repaired and fail again: every failure is used, and remaining life counts down to the next one. Labels already in the data are never overwritten. A fault found and repaired at inspection does not count, because the repair hides when the machine would have failed.
 - **Warning horizon**: in rows, with the equivalent time shown. The model is trained for one horizon, so saving a change trains a new version. If the settings and the model ever disagree, operators see an error and anomaly scores only, never wrong probabilities.
 - **Model versions**: see "How the app learns" below.
 - **Machines and changes**: each machine's type, and the log of sensor swaps, recalibrations and firmware updates.
@@ -152,7 +152,7 @@ Use **Admin setup → Equipment and model** in the app. From the command line:
 1. Export a CSV with one row per machine per reading. Example: `examples/synthetic_pumps.csv` (invented data).
    The standard upload format, its validator and a 25-machine sample built from public (simulated) data are in [docs/upload_format.md](docs/upload_format.md). Check a file with `python scripts/validate_upload.py <folder>`.
 2. Copy `config/example_pumps.yaml` and map your column names. Then say how failures are recorded:
-   - `failed_col`: a column that is 1 on the row where the machine failed. Machines that never failed are treated as censored, not as healthy forever.
+   - `failed_col`: a column that is 1 on each row where the machine failed (a machine may fail more than once; remaining life counts down to the next failure). Rows after a machine's last failure, and machines that never failed, are treated as censored, not as healthy forever.
    - `run_to_failure: true`: every machine's last row is a failure.
    - `rul_col`: you already have remaining-life values.
    - None of these: you get anomaly detection only.

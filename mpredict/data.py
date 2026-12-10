@@ -106,6 +106,20 @@ def cmapss_spec() -> DataSpec:
     )
 
 
+def next_failure_rul(t: np.ndarray, failure_steps) -> np.ndarray:
+    """Remaining steps from each `t` to the next failure step at or after it; NaN after
+    the last failure. A failure row itself gets 0."""
+    f = np.unique(np.asarray(failure_steps, dtype=float))
+    t = np.asarray(t, dtype=float)
+    if f.size == 0:
+        return np.full(t.shape, np.nan)
+    i = np.searchsorted(f, t, side="left")
+    ok = i < f.size
+    out = np.full(t.shape, np.nan)
+    out[ok] = f[i[ok]] - t[ok]
+    return out
+
+
 def to_canonical(df: pd.DataFrame, spec: DataSpec) -> pd.DataFrame:
     """Rename a user's frame to the canonical schema and derive `rul` if possible."""
     missing = [c for c in [spec.machine_col, spec.time_col, *spec.sensor_cols] if c not in df.columns]
@@ -130,12 +144,14 @@ def to_canonical(df: pd.DataFrame, spec: DataSpec) -> pd.DataFrame:
     if spec.run_to_failure and "rul" not in out:
         out["rul"] = out.groupby("machine_id")["t"].transform("max") - out["t"]
     elif "_failed" in out:
-        # Steps until the first failure row; rows after a failure, and machines that
-        # never failed, get NaN (right-censored: we don't know when they will fail).
-        fail_t = out[out["_failed"] == 1].groupby("machine_id")["t"].min()
-        ft = out["machine_id"].map(fail_t)
-        out["rul"] = ft - out["t"]
-        out.loc[out["rul"] < 0, "rul"] = np.nan
+        # Steps until the NEXT failure row, so a machine that failed, was repaired and
+        # failed again gives one labelled run per failure. Rows after a machine's last
+        # failure, and machines that never failed, get NaN (right-censored: we don't
+        # know when they will fail).
+        out["rul"] = np.nan
+        for _, idx in out.groupby("machine_id").groups.items():
+            g = out.loc[idx]
+            out.loc[idx, "rul"] = next_failure_rul(g["t"].to_numpy(), g.loc[g["_failed"] == 1, "t"].to_numpy())
         out = out.drop(columns="_failed")
     return out.drop(columns="_t_raw")
 

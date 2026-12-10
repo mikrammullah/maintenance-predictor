@@ -124,14 +124,15 @@ def test_feedback_store_and_labels():
     assert (s["records"], s["failures_confirmed"], s["faults_found"], s["false_alarms"]) == (4, 2, 1, 1)
     assert s["alert_precision_from_feedback"] == pytest.approx(3 / 4, abs=1e-3)
     conf = feedback.confirmed_failures("site")
-    assert conf.to_dict("records") == [{"machine_id": "P-1", "step": 40}]  # P-4's repaired fault is not a failure
+    # Both of P-1's failures count; P-4's repaired fault is not a failure.
+    assert conf.to_dict("records") == [{"machine_id": "P-1", "step": 40}, {"machine_id": "P-1", "step": 50}]
 
     df = pd.DataFrame({"machine_id": ["P-1"] * 60 + ["P-3"] * 3 + ["P-4"] * 50,
                        "t": list(range(1, 61)) + [1, 2, 3] + list(range(1, 51)),
                        "rul": [float("nan")] * 60 + [2.0, 1.0, 0.0] + [float("nan")] * 50})
     out = feedback.apply_feedback_labels(df, conf)
     p1 = out[out.machine_id == "P-1"].set_index("t")["rul"]
-    assert p1[1] == 39 and p1[40] == 0 and p1[41:].isna().all()
+    assert p1[1] == 39 and p1[40] == 0 and p1[41] == 9 and p1[50] == 0 and p1[51:].isna().all()
     assert out[out.machine_id == "P-3"]["rul"].tolist() == [2.0, 1.0, 0.0]  # existing labels untouched
     assert out[out.machine_id == "P-4"]["rul"].isna().all()  # repaired: censored, not a failure
     assert count_failures(out) == 2
