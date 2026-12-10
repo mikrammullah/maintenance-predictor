@@ -15,7 +15,7 @@ services:
       (python scripts/evaluate.py || echo "Demo model not built; PREDICTOR_DEMO will have no data")
     # One worker: training jobs and the training lock live in this process.
     startCommand: uvicorn mpredict.api:app --host 0.0.0.0 --port $PORT --workers 1
-    healthCheckPath: /health
+    healthCheckPath: /v1/health
     disk:
       name: predictor-data
       mountPath: /var/data

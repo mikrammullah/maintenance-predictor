@@ -128,19 +128,20 @@ No drift alarm was raised on any untouched held-out engine. Shifts smaller than 
 
 ## REST API (for a separate web UI)
 
-`mpredict/api.py` serves everything the Streamlit app does over HTTP, so a UI built elsewhere (for example in Floot) can use it. Run it locally with `uvicorn mpredict.api:app --port 8000`, then open `http://localhost:8000/docs`. The spec is in [`docs/openapi.json`](docs/openapi.json); regenerate it with `python scripts/export_openapi.py`.
+`mpredict/api.py` serves everything the Streamlit app does over HTTP, so a UI built elsewhere (the PdM Console, built in Floot) can use it. Run it locally with `uvicorn mpredict.api:app --port 8000`, then open `http://localhost:8000/docs`. The contract both sides follow is [`docs/api_contract.md`](docs/api_contract.md); the generated spec is [`docs/openapi.json`](docs/openapi.json) (regenerate with `python scripts/export_openapi.py`).
 
-- **Auth:** send `X-API-Key` on every call except `GET /health`. Call the API from the UI's **server side only**.
-- **Two keys, two roles, enforced by the API:** `PREDICTOR_OPERATOR_KEY` can read machines and alerts, log inspections, ask for explanations, and log sensor changes. `PREDICTOR_ADMIN_KEY` can do all of that plus uploads, config, model versions, training jobs and machine types; the operator key gets 403 there. If the admin key is unset, or both keys are the same, every call is refused.
-- **AI keys are write-only:** `PUT /config` with `api_keys: {"ANTHROPIC_API_KEY": "..."}` stores a key (`null` removes it). Responses only say `secrets file`, `environment` or `not set`.
-- **Setup order:** `PUT /config` (column mapping in `data_spec`) → `POST /upload?purpose=training` → `POST /models/train` (runs in the background; poll `GET /jobs/{id}`) → `POST /models/{id}/promote` → `POST /upload` with the latest readings → `GET /machines`.
-- **Promote** moves a model one step: candidate → 14-day shadow run (or straight to live for the first model) → live. A model that failed a gate is refused (409), except the very first one with `override_failed_gates` and a reason.
-- **Alerts:** one open alert per machine, so the alert id is the machine id. `POST /alerts/{id}/log` works for any machine, so a failure the model missed can be logged too.
-- **Demo:** with `PREDICTOR_DEMO=1` and no site set up, the NASA demo is served, and every response says `"source": "demo-cmapss"`.
-
-Endpoints beyond the original list, which the UI needs for the full flow: `POST /models/train`, `GET /jobs/{id}`, `POST /models/{id}/reject`, `GET /registry/events`, `PUT /registry/machines/{id}`, and `POST /upload/package`.
-
-**Whole-package upload:** `POST /upload/package` takes a zip of an [upload format v1](docs/upload_format.md) package (admin key). It is validated with `scripts/validate_upload.py`, and any error rejects the whole package with nothing saved. For training it sets the column mapping from `telemetry.csv`, machine types from `machines.csv`, sensor descriptions and units from `sensors.csv`, and saves `failures.csv` rows as past cases the AI can cite. `maintenance.csv` and `errors.csv` are listed as not used yet.
+- **Base path and auth:** everything is under `/v1`. Send `Authorization: Bearer <key>` on every call except `GET /v1/health`, from the console's **server side only**. No CORS headers are sent.
+- **Errors:** every non-2xx response is `{"error": {"code", "message", "details"}}`. Upload and config problems are listed in `details` as `Issue` rows (row, column, code, message, value).
+- **Two keys, two roles, enforced by the API:** `PREDICTOR_OPERATOR_KEY` can read machines and alerts, log inspections, ask for explanations, and log registry events. `PREDICTOR_ADMIN_KEY` can do all of that plus uploads, config, model versions, training jobs and machine types; the operator key gets 403 there. If the admin key is unset, or both keys are the same, every call is refused (503).
+- **AI keys are write-only:** `PUT /v1/config` with `ai_provider: {name, model, base_url, api_key}` stores a key for that provider (`null` removes it). Responses only say `api_key_set`, where it comes from, and when it changed. Any provider works, including open-source models on an OpenAI-compatible server (`openai_compatible` + `base_url`).
+- **Setup order:** `PUT /v1/config` (column mapping in `data_spec`) → `POST /v1/upload?purpose=training` (or `POST /v1/upload/package`) → `POST /v1/models/train` (background; poll `GET /v1/jobs/{id}`) → `POST /v1/models/{id}/promote` → `POST /v1/upload` with the latest readings → `GET /v1/machines`.
+- **Promote** moves a model one step: candidate → 14-day shadow run (or straight to production for the first model) → production. A model that failed a gate gets `409 gates_failed`, except the very first one with `override_failed_gates` and a reason.
+- **Alerts** have ids like `A-12`. One alert stays open per machine until an operator logs it; a second log gets `409 already_logged`. `POST /v1/machines/{id}/log` records a failure on a machine with no alert (`missed_by_model: true`).
+- **Explanations** always return 200. When the AI is off, down, or its text fails the number and case-id checks, a fixed template built from the facts is returned with `fallback_used: true` and the reason in `error`.
+- **Hours:** with a time unit (`sample_unit` hours, minutes...), the warning window and remaining life are in hours; with `cycles` they are null and `warning_window_steps` / `rul_steps` are used. `rul_p10_hours` and `rul_p90_hours` are always null: the model gives no interval yet.
+- **Quarantined sensors:** the first time a sensor is quarantined, a model without it is trained in the background (about 1–2 minutes on the test pumps). Until it is ready the machine's failure risk is withheld and it raises no alert.
+- **Demo:** with `PREDICTOR_DEMO=1` and no site set up, the NASA demo is served (`"source": "demo-cmapss"`). It has cycles, not timestamps, so times and hours are null.
+- **Tests:** `tests/test_console_scenarios.py` runs the console's 25 scenarios against the API.
 
 **Deploying on Render:** `render.yaml` is a Blueprint (Dashboard → New → Blueprint). It uses the Standard plan (2 GB), because serving plus a training run used about 550 MB in tests, more than Starter's 512 MB. It also uses a 1 GB persistent disk at `/var/data` for settings, keys, data and models. A disk limits the service to one instance. Jobs are held in memory, so a restart during training loses the job record; the model version is only written when training finishes.
 
