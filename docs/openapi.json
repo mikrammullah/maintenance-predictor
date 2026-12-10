@@ -1,0 +1,3578 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Maintenance Predictor API",
+    "description": "Failure prediction, drift checks, gated retraining and AI explanations. Predictions come from the ML model; the AI only explains them. Send `Authorization: Bearer <key>` on every call except /v1/health, from your server, never from a browser. Operator key: machines, alerts, registry events. Admin key: everything. Errors: {error: {code, message, details}}.",
+    "version": "1.1.0"
+  },
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "tags": [
+          "status"
+        ],
+        "summary": "Health",
+        "operationId": "health_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/machines": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "summary": "Machines",
+        "operationId": "machines_v1_machines_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Machines"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/machines/{machine_id}": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "summary": "Machine",
+        "operationId": "machine_v1_machines__machine_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "machine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Machine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/alerts": {
+      "get": {
+        "tags": [
+          "operator"
+        ],
+        "summary": "List Alerts",
+        "operationId": "list_alerts_v1_alerts_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "all"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alerts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/alerts/{alert_id}/log": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "summary": "Log Alert",
+        "description": "Log what was found. Each alert can be logged once (409 already_logged after that).",
+        "operationId": "log_alert_v1_alerts__alert_id__log_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Alert Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alert"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/machines/{machine_id}/log": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "summary": "Log Machine",
+        "description": "Log a failure or fault on a machine that has no open alert: a failure the model missed is the\nmost important record. It is kept as an alert with missed_by_model=true. If the machine has an\nopen alert, that alert is logged instead.",
+        "operationId": "log_machine_v1_machines__machine_id__log_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "machine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Machine Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alert"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/alerts/{alert_id}/explain": {
+      "post": {
+        "tags": [
+          "operator"
+        ],
+        "summary": "Explain",
+        "description": "Explain an alert in plain words. Always 200: when the AI provider is off, down or its text fails\nthe number/case-id checks, a fixed-template explanation built only from the facts is returned with\nfallback_used=true and the reason in `error`.",
+        "operationId": "explain_v1_alerts__alert_id__explain_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Alert Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ExplainIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/registry/events": {
+      "post": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "Add Event",
+        "operationId": "add_event_v1_registry_events_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "List Events",
+        "operationId": "list_events_v1_registry_events_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "machine_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Machine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Events"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/registry/machines/{machine_id}": {
+      "put": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "Set Machine Type",
+        "operationId": "set_machine_type_v1_registry_machines__machine_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "machine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Machine Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MachineTypeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/upload": {
+      "post": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Upload",
+        "description": "Upload readings (default) or training data. The file is checked first; any problem rejects the\nwhole file (422, details = Issue[]) and nothing is saved.",
+        "operationId": "upload_v1_upload_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "purpose",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "readings",
+                "training"
+              ],
+              "type": "string",
+              "default": "readings",
+              "title": "Purpose"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_v1_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/upload/package": {
+      "post": {
+        "tags": [
+          "data"
+        ],
+        "summary": "Upload Package",
+        "description": "Upload a whole v1 package (docs/upload_format.md) in one call. It is validated first; any\nerror rejects the whole package (422, details = Issue[] with `file`) and nothing is saved.\n\n- telemetry.csv becomes the training data (or the latest readings). For training, the column\n  mapping is set from the package; for readings, the sensors must match the current mapping.\n- machines.csv sets machine types; sensors.csv sets sensor descriptions and the equipment list.\n- failures.csv rows become past cases the AI can cite (WO-...).\n- maintenance.csv and errors.csv are not used yet.",
+        "operationId": "upload_package_v1_upload_package_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "purpose",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "readings",
+                "training"
+              ],
+              "type": "string",
+              "default": "training",
+              "title": "Purpose"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_package_v1_upload_package_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/config": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Config",
+        "description": "The provider key is never returned: only api_key_set and when it last changed.",
+        "operationId": "get_config_v1_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Put Config",
+        "description": "Partial update. Changing the warning window (or what one reading means) needs a retrain before\nfailure risk is shown again; GET /v1/config says so in retrain_needed.",
+        "operationId": "put_config_v1_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Models",
+        "operationId": "models_v1_models_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Models"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/models/{model_id}/promote": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Promote",
+        "description": "Move a model one step forward. Gates are re-checked here; the console's button is not a safeguard.\n\n- candidate, nothing in production: goes to production.\n- candidate, a model in production: starts a 14-day shadow run (call again to finish it).\n- shadow: goes to production once the run is over (or with end_shadow_early and a reason), unless\n  it missed a confirmed failure that production caught (409 shadow_failed).\n- failed a gate: 409 gates_failed, unless nothing is in production yet and override_failed_gates.",
+        "operationId": "promote_v1_models__model_id__promote_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "model_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromoteOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/models/{model_id}/reject": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reject",
+        "operationId": "reject_v1_models__model_id__reject_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "model_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    },
+    "/v1/models/rollback": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Rollback",
+        "operationId": "rollback_v1_models_rollback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Production"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/models/train": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Train Model",
+        "description": "Train a new version from the uploaded training data plus operator-confirmed failures.\nReturns at once; poll GET /v1/jobs/{job_id}. The new version only reaches production through promote.",
+        "operationId": "train_model_v1_models_train_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Job",
+        "operationId": "job_v1_jobs__job_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized"
+          },
+          "403": {
+            "description": "forbidden (operator key on an admin endpoint)"
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "action not allowed in the current state"
+          },
+          "422": {
+            "description": "validation_failed"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActionIn": {
+        "properties": {
+          "by": {
+            "type": "string",
+            "minLength": 1,
+            "title": "By"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "by",
+          "reason"
+        ],
+        "title": "ActionIn"
+      },
+      "Alert": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "machine_id": {
+            "type": "string",
+            "title": "Machine Id"
+          },
+          "machine_name": {
+            "type": "string",
+            "title": "Machine Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "warning"
+            ],
+            "title": "Severity"
+          },
+          "raised_at": {
+            "type": "string",
+            "title": "Raised At"
+          },
+          "raised_step": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raised Step"
+          },
+          "risk_at_raise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk At Raise"
+          },
+          "anomaly_percentile_at_raise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anomaly Percentile At Raise"
+          },
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
+          "missed_by_model": {
+            "type": "boolean",
+            "title": "Missed By Model",
+            "description": "True for a failure logged on a machine that had no open alert"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "failure_confirmed",
+              "fault_found",
+              "false_alarm"
+            ],
+            "title": "Status"
+          },
+          "top_signals": {
+            "items": {
+              "$ref": "#/components/schemas/Signal"
+            },
+            "type": "array",
+            "title": "Top Signals"
+          },
+          "log": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AlertLog"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "machine_id",
+          "machine_name",
+          "title",
+          "severity",
+          "raised_at",
+          "raised_step",
+          "risk_at_raise",
+          "anomaly_percentile_at_raise",
+          "model_version",
+          "missed_by_model",
+          "status",
+          "top_signals",
+          "log"
+        ],
+        "title": "Alert"
+      },
+      "AlertLog": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "failure_confirmed",
+              "fault_found",
+              "false_alarm"
+            ],
+            "title": "Outcome"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "operator": {
+            "type": "string",
+            "title": "Operator"
+          },
+          "logged_at": {
+            "type": "string",
+            "title": "Logged At"
+          },
+          "failure_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Mode"
+          },
+          "action_taken": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Taken"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome",
+          "note",
+          "operator",
+          "logged_at",
+          "failure_mode",
+          "action_taken"
+        ],
+        "title": "AlertLog"
+      },
+      "Alerts": {
+        "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            },
+            "type": "array",
+            "title": "Alerts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alerts"
+        ],
+        "title": "Alerts"
+      },
+      "Body_upload_package_v1_upload_package_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "Zip of an upload-format v1 package, at most 100 MB"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_package_v1_upload_package_post"
+      },
+      "Body_upload_v1_upload_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "CSV, one row per machine per reading, at most 20 MB"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_v1_upload_post"
+      },
+      "ConfigIn": {
+        "properties": {
+          "site_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Name"
+          },
+          "warning_window_hours": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 720.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning Window Hours"
+          },
+          "warning_window_steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning Window Steps"
+          },
+          "sample_interval": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Interval"
+          },
+          "sample_unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "seconds",
+                  "minutes",
+                  "hours",
+                  "days",
+                  "cycles"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Unit"
+          },
+          "equipment_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Type"
+          },
+          "min_failures": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Failures"
+          },
+          "data_spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Spec",
+            "description": "machine_col, time_col, sensor_cols, and at most one of failed_col / run_to_failure / rul_col"
+          },
+          "equipment": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EquipmentDef"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment"
+          },
+          "ai_provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "ConfigIn"
+      },
+      "ConfigOut": {
+        "properties": {
+          "site_name": {
+            "type": "string",
+            "title": "Site Name"
+          },
+          "warning_window_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning Window Hours",
+            "description": "Null when one reading is a cycle, not a time"
+          },
+          "warning_window_steps": {
+            "type": "integer",
+            "title": "Warning Window Steps"
+          },
+          "sample_interval": {
+            "type": "number",
+            "title": "Sample Interval"
+          },
+          "sample_unit": {
+            "type": "string",
+            "title": "Sample Unit"
+          },
+          "equipment_type": {
+            "type": "string",
+            "title": "Equipment Type"
+          },
+          "min_failures": {
+            "type": "integer",
+            "title": "Min Failures"
+          },
+          "data_spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Spec"
+          },
+          "equipment": {
+            "items": {
+              "$ref": "#/components/schemas/EquipmentDef"
+            },
+            "type": "array",
+            "title": "Equipment"
+          },
+          "ai_provider": {
+            "$ref": "#/components/schemas/ProviderOut"
+          },
+          "prompt_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Prompt Versions"
+          },
+          "retrain_needed": {
+            "type": "boolean",
+            "title": "Retrain Needed"
+          },
+          "retrain_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrain Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "site_name",
+          "warning_window_hours",
+          "warning_window_steps",
+          "sample_interval",
+          "sample_unit",
+          "equipment_type",
+          "min_failures",
+          "data_spec",
+          "equipment",
+          "ai_provider",
+          "prompt_versions",
+          "retrain_needed",
+          "retrain_reason"
+        ],
+        "title": "ConfigOut"
+      },
+      "DriftState": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "quarantined_sensor",
+              "unverified",
+              "anomaly_only",
+              "shadow"
+            ],
+            "title": "State"
+          },
+          "sensors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sensors"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since",
+            "description": "Time the state started; null without timestamps (demo, cycles)"
+          },
+          "since_step": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since Step"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "sensors",
+          "note",
+          "since"
+        ],
+        "title": "DriftState"
+      },
+      "EquipmentDef": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Type"
+          },
+          "sensors": {
+            "items": {
+              "$ref": "#/components/schemas/SensorDef"
+            },
+            "type": "array",
+            "title": "Sensors",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "EquipmentDef"
+      },
+      "EventIn": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sensor_replaced",
+              "recalibration",
+              "firmware_update",
+              "new_machine",
+              "maintenance",
+              "config_change",
+              "process_change",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "machine_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machine Id",
+            "description": "null = every machine"
+          },
+          "sensor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor",
+            "description": "null = every sensor"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At",
+            "description": "ISO-8601; give this or step"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step",
+            "description": "Reading number instead of a time (cycle data)"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          },
+          "actor": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Actor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "actor"
+        ],
+        "title": "EventIn"
+      },
+      "EventOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "machine_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machine Id"
+          },
+          "sensor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "recorded_at": {
+            "type": "string",
+            "title": "Recorded At"
+          },
+          "effect": {
+            "type": "string",
+            "title": "Effect"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "machine_id",
+          "sensor",
+          "occurred_at",
+          "step",
+          "note",
+          "actor",
+          "recorded_at",
+          "effect"
+        ],
+        "title": "EventOut"
+      },
+      "Events": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventOut"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "title": "Events"
+      },
+      "ExplainIn": {
+        "properties": {
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "title": "ExplainIn"
+      },
+      "ExplainOut": {
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "title": "Alert Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "What to show. The fixed template when the AI is off, down, or failed a check."
+          },
+          "fallback_used": {
+            "type": "boolean",
+            "title": "Fallback Used"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "title": "Latency Ms"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why the AI text was not used, e.g. provider unavailable"
+          },
+          "unsupported_numbers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unsupported Numbers"
+          },
+          "unsupported_case_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unsupported Case Ids"
+          },
+          "facts": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Facts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alert_id",
+          "text",
+          "fallback_used",
+          "provider",
+          "model",
+          "prompt_version",
+          "generated_at",
+          "latency_ms",
+          "error",
+          "unsupported_numbers",
+          "unsupported_case_ids",
+          "facts"
+        ],
+        "title": "ExplainOut"
+      },
+      "Gate": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "no_leakage",
+              "recall",
+              "false_alarm_rate",
+              "lead_time",
+              "type_regression",
+              "shadow_run",
+              "admin_signoff"
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "threshold": {
+            "type": "string",
+            "title": "Threshold"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed",
+            "description": "null = pending or not measurable"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "threshold",
+          "value",
+          "passed",
+          "state"
+        ],
+        "title": "Gate"
+      },
+      "Health": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
+          "time": {
+            "type": "string",
+            "title": "Time"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "site",
+              "demo-cmapss",
+              "not_set_up"
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "version",
+          "model_version",
+          "time",
+          "source"
+        ],
+        "title": "Health"
+      },
+      "Issue": {
+        "properties": {
+          "row": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row",
+            "description": "1-based data row; null = whole file or header"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "empty_file",
+              "missing_column",
+              "bad_timestamp",
+              "not_numeric",
+              "unknown_machine",
+              "duplicate_row",
+              "out_of_range",
+              "invalid_value"
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File",
+            "description": "Package uploads only: which file in the zip"
+          }
+        },
+        "type": "object",
+        "required": [
+          "row",
+          "column",
+          "code",
+          "message",
+          "value"
+        ],
+        "title": "Issue"
+      },
+      "Job": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "started_at"
+        ],
+        "title": "Job"
+      },
+      "LogIn": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "failure_confirmed",
+              "fault_found",
+              "false_alarm"
+            ],
+            "title": "Outcome"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Note"
+          },
+          "operator": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operator"
+          },
+          "failure_mode": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Failure Mode",
+            "description": "What failed or was found. Required unless false_alarm.",
+            "default": ""
+          },
+          "action_taken": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Action Taken",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome",
+          "note",
+          "operator"
+        ],
+        "title": "LogIn"
+      },
+      "MachineDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "site": {
+            "type": "string",
+            "title": "Site"
+          },
+          "equipment_type": {
+            "type": "string",
+            "title": "Equipment Type"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk",
+            "description": "Failure probability inside the warning window. Null when the model runs anomaly detection only (state anomaly_only, or no failure data)."
+          },
+          "risk_trend": {
+            "type": "string",
+            "enum": [
+              "up",
+              "flat",
+              "down"
+            ],
+            "title": "Risk Trend"
+          },
+          "rul_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rul Hours",
+            "description": "Null when there are fewer readings than the baseline needs, the model has no failure prediction, or the unit is cycles."
+          },
+          "rul_p10_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rul P10 Hours",
+            "description": "Always null: the model gives no interval yet."
+          },
+          "rul_p90_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rul P90 Hours",
+            "description": "Always null: the model gives no interval yet."
+          },
+          "rul_steps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rul Steps",
+            "description": "Remaining life in readings (rows); use when the unit is cycles."
+          },
+          "anomaly_percentile": {
+            "type": "number",
+            "title": "Anomaly Percentile"
+          },
+          "drift": {
+            "$ref": "#/components/schemas/DriftState"
+          },
+          "open_alerts": {
+            "type": "integer",
+            "title": "Open Alerts"
+          },
+          "last_reading_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reading At"
+          },
+          "last_step": {
+            "type": "integer",
+            "title": "Last Step"
+          },
+          "model_version": {
+            "type": "string",
+            "title": "Model Version"
+          },
+          "sensors": {
+            "items": {
+              "$ref": "#/components/schemas/Sensor"
+            },
+            "type": "array",
+            "title": "Sensors"
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            },
+            "type": "array",
+            "title": "Alerts"
+          },
+          "risk_history": {
+            "items": {
+              "$ref": "#/components/schemas/RiskPoint"
+            },
+            "type": "array",
+            "title": "Risk History"
+          },
+          "drivers": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Drivers"
+          },
+          "inspection_log": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Inspection Log"
+          },
+          "change_events": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Change Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "site",
+          "equipment_type",
+          "risk",
+          "risk_trend",
+          "rul_hours",
+          "rul_p10_hours",
+          "rul_p90_hours",
+          "rul_steps",
+          "anomaly_percentile",
+          "drift",
+          "open_alerts",
+          "last_reading_at",
+          "last_step",
+          "model_version",
+          "sensors",
+          "alerts",
+          "risk_history",
+          "drivers",
+          "inspection_log",
+          "change_events"
+        ],
+        "title": "MachineDetail"
+      },
+      "MachineSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "site": {
+            "type": "string",
+            "title": "Site"
+          },
+          "equipment_type": {
+            "type": "string",
+            "title": "Equipment Type"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk",
+            "description": "Failure probability inside the warning window. Null when the model runs anomaly detection only (state anomaly_only, or no failure data)."
+          },
+          "risk_trend": {
+            "type": "string",
+            "enum": [
+              "up",
+              "flat",
+              "down"
+            ],
+            "title": "Risk Trend"
+          },
+          "rul_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rul Hours",
+            "description": "Null when there are fewer readings than the baseline needs, the model has no failure prediction, or the unit is cycles."
+          },
+          "rul_p10_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rul P10 Hours",
+            "description": "Always null: the model gives no interval yet."
+          },
+          "rul_p90_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rul P90 Hours",
+            "description": "Always null: the model gives no interval yet."
+          },
+          "rul_steps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rul Steps",
+            "description": "Remaining life in readings (rows); use when the unit is cycles."
+          },
+          "anomaly_percentile": {
+            "type": "number",
+            "title": "Anomaly Percentile"
+          },
+          "drift": {
+            "$ref": "#/components/schemas/DriftState"
+          },
+          "open_alerts": {
+            "type": "integer",
+            "title": "Open Alerts"
+          },
+          "last_reading_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reading At"
+          },
+          "last_step": {
+            "type": "integer",
+            "title": "Last Step"
+          },
+          "model_version": {
+            "type": "string",
+            "title": "Model Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "site",
+          "equipment_type",
+          "risk",
+          "risk_trend",
+          "rul_hours",
+          "rul_p10_hours",
+          "rul_p90_hours",
+          "rul_steps",
+          "anomaly_percentile",
+          "drift",
+          "open_alerts",
+          "last_reading_at",
+          "last_step",
+          "model_version"
+        ],
+        "title": "MachineSummary"
+      },
+      "MachineTypeIn": {
+        "properties": {
+          "machine_type": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Machine Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "machine_type"
+        ],
+        "title": "MachineTypeIn"
+      },
+      "Machines": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "title": "As Of"
+          },
+          "warning_window_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning Window Hours"
+          },
+          "warning_window_steps": {
+            "type": "integer",
+            "title": "Warning Window Steps"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "model_version": {
+            "type": "string",
+            "title": "Model Version"
+          },
+          "prediction_mode": {
+            "type": "string",
+            "enum": [
+              "failure prediction",
+              "anomaly only"
+            ],
+            "title": "Prediction Mode"
+          },
+          "mode_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode Reason"
+          },
+          "machines": {
+            "items": {
+              "$ref": "#/components/schemas/MachineSummary"
+            },
+            "type": "array",
+            "title": "Machines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "warning_window_hours",
+          "warning_window_steps",
+          "source",
+          "model_version",
+          "prediction_mode",
+          "mode_reason",
+          "machines"
+        ],
+        "title": "Machines"
+      },
+      "ModelInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "production",
+              "candidate",
+              "shadow",
+              "retired",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "status_detail": {
+            "type": "string",
+            "title": "Status Detail"
+          },
+          "trained_at": {
+            "type": "string",
+            "title": "Trained At"
+          },
+          "data_window": {
+            "type": "string",
+            "title": "Data Window"
+          },
+          "by": {
+            "type": "string",
+            "title": "By"
+          },
+          "mode_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode Reason"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metrics"
+          },
+          "champion_metrics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion Metrics"
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/Gate"
+            },
+            "type": "array",
+            "title": "Gates"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          },
+          "shadow_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow Until"
+          },
+          "promotable": {
+            "type": "boolean",
+            "title": "Promotable",
+            "description": "True when promote would succeed now without overrides"
+          },
+          "next_step": {
+            "type": "string",
+            "title": "Next Step"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "status_detail",
+          "trained_at",
+          "data_window",
+          "by",
+          "mode_reason",
+          "metrics",
+          "champion_metrics",
+          "gates",
+          "warning",
+          "shadow_until",
+          "promotable",
+          "next_step"
+        ],
+        "title": "ModelInfo"
+      },
+      "Models": {
+        "properties": {
+          "production": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "shadow": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow"
+          },
+          "retrain_suggested": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Retrain Suggested"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelInfo"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "history": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "History"
+          }
+        },
+        "type": "object",
+        "required": [
+          "production",
+          "previous",
+          "shadow",
+          "retrain_suggested",
+          "models",
+          "history"
+        ],
+        "title": "Models"
+      },
+      "PackageResult": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "readings",
+              "training"
+            ],
+            "title": "Purpose"
+          },
+          "rows_received": {
+            "type": "integer",
+            "title": "Rows Received"
+          },
+          "rows_accepted": {
+            "type": "integer",
+            "title": "Rows Accepted"
+          },
+          "machines_updated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Machines Updated"
+          },
+          "sensors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sensors"
+          },
+          "failures_in_file": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failures In File"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "next_step": {
+            "type": "string",
+            "title": "Next Step"
+          },
+          "machine_types_registered": {
+            "type": "integer",
+            "title": "Machine Types Registered"
+          },
+          "sensor_descriptions_set": {
+            "type": "integer",
+            "title": "Sensor Descriptions Set"
+          },
+          "past_cases_imported": {
+            "type": "integer",
+            "title": "Past Cases Imported",
+            "description": "failures.csv rows saved to AI memory as WO-... cases"
+          },
+          "data_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Origin",
+            "description": "From manifest.json: real or simulated"
+          },
+          "not_used": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Not Used",
+            "description": "Files in the package the app does not read yet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "purpose",
+          "rows_received",
+          "rows_accepted",
+          "machines_updated",
+          "sensors",
+          "warnings",
+          "next_step",
+          "machine_types_registered",
+          "sensor_descriptions_set",
+          "past_cases_imported",
+          "data_origin",
+          "not_used"
+        ],
+        "title": "PackageResult"
+      },
+      "Point": {
+        "properties": {
+          "t": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T"
+          },
+          "step": {
+            "type": "integer",
+            "title": "Step"
+          },
+          "v": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "V"
+          }
+        },
+        "type": "object",
+        "required": [
+          "t",
+          "step",
+          "v"
+        ],
+        "title": "Point"
+      },
+      "Production": {
+        "properties": {
+          "production": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          }
+        },
+        "type": "object",
+        "required": [
+          "production",
+          "previous"
+        ],
+        "title": "Production"
+      },
+      "PromoteIn": {
+        "properties": {
+          "by": {
+            "type": "string",
+            "minLength": 1,
+            "title": "By"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "end_shadow_early": {
+            "type": "boolean",
+            "title": "End Shadow Early",
+            "default": false
+          },
+          "override_failed_gates": {
+            "type": "boolean",
+            "title": "Override Failed Gates",
+            "description": "Only allowed when no model is in production yet.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "by",
+          "reason"
+        ],
+        "title": "PromoteIn"
+      },
+      "PromoteOut": {
+        "properties": {
+          "production": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "shadow": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelInfo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "production",
+          "previous",
+          "shadow",
+          "model"
+        ],
+        "title": "PromoteOut"
+      },
+      "ProviderIn": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "anthropic",
+                  "openai",
+                  "gemini",
+                  "openai_compatible",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key",
+            "description": "Write-only. Empty string or null removes the key. Never returned."
+          }
+        },
+        "type": "object",
+        "title": "ProviderIn"
+      },
+      "ProviderOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version"
+          },
+          "api_key_set": {
+            "type": "boolean",
+            "title": "Api Key Set"
+          },
+          "api_key_source": {
+            "type": "string",
+            "enum": [
+              "secrets file",
+              "environment",
+              "not set",
+              "not needed"
+            ],
+            "title": "Api Key Source"
+          },
+          "api_key_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "model",
+          "base_url",
+          "prompt_version",
+          "api_key_set",
+          "api_key_source",
+          "api_key_updated_at"
+        ],
+        "title": "ProviderOut"
+      },
+      "RiskPoint": {
+        "properties": {
+          "t": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "T"
+          },
+          "step": {
+            "type": "integer",
+            "title": "Step"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk",
+            "description": "Failure probability; in anomaly-only mode, anomaly percentile / 100"
+          }
+        },
+        "type": "object",
+        "required": [
+          "t",
+          "step",
+          "risk"
+        ],
+        "title": "RiskPoint"
+      },
+      "Sensor": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "limit_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit High"
+          },
+          "limit_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Low"
+          },
+          "quarantined": {
+            "type": "boolean",
+            "title": "Quarantined"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "unit",
+          "limit_high",
+          "limit_low",
+          "quarantined",
+          "points"
+        ],
+        "title": "Sensor"
+      },
+      "SensorDef": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "default": ""
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          },
+          "limit_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit High"
+          },
+          "limit_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Low"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "SensorDef"
+      },
+      "Signal": {
+        "properties": {
+          "sensor": {
+            "type": "string",
+            "title": "Sensor"
+          },
+          "change": {
+            "type": "string",
+            "title": "Change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sensor",
+          "change"
+        ],
+        "title": "Signal"
+      },
+      "TrainIn": {
+        "properties": {
+          "by": {
+            "type": "string",
+            "minLength": 1,
+            "title": "By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "by"
+        ],
+        "title": "TrainIn"
+      },
+      "UploadResult": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "readings",
+              "training"
+            ],
+            "title": "Purpose"
+          },
+          "rows_received": {
+            "type": "integer",
+            "title": "Rows Received"
+          },
+          "rows_accepted": {
+            "type": "integer",
+            "title": "Rows Accepted"
+          },
+          "machines_updated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Machines Updated"
+          },
+          "sensors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sensors"
+          },
+          "failures_in_file": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failures In File"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "next_step": {
+            "type": "string",
+            "title": "Next Step"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "purpose",
+          "rows_received",
+          "rows_accepted",
+          "machines_updated",
+          "sensors",
+          "warnings",
+          "next_step"
+        ],
+        "title": "UploadResult"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "description": "PREDICTOR_OPERATOR_KEY or PREDICTOR_ADMIN_KEY",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

@@ -54,6 +54,8 @@ class SiteSettings:
     llm_provider: str = "anthropic"  # anthropic | openai | gemini | openai_compatible | none
     llm_model: str = ""
     llm_base_url: str = ""  # for openai_compatible: Ollama, vLLM, LM Studio, OpenRouter, Groq...
+    site_name: str = ""
+    equipment: list = field(default_factory=list)  # [{type, sensors: [{key, label, unit, limit_high, limit_low}]}]
     prompt_version: str = "v1"  # prompts/<version>.txt; switch only after prompt_eval passes
 
     @classmethod

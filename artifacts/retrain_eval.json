@@ -125,56 +125,56 @@
   },
   "history": [
     {
-      "at": "2026-12-09T06:45:51+00:00",
+      "at": "2026-12-09T07:08:21+00:00",
       "action": "trained",
       "model": "m0001",
       "by": "eval",
       "reason": "passed automatic gates"
     },
     {
-      "at": "2026-12-09T06:45:51+00:00",
+      "at": "2026-12-09T07:08:21+00:00",
       "action": "approved",
       "model": "m0001",
       "by": "eval-admin",
       "reason": "baseline"
     },
     {
-      "at": "2026-12-09T06:45:51+00:00",
+      "at": "2026-12-09T07:08:21+00:00",
       "action": "promoted",
       "model": "m0001",
       "by": "eval-admin",
       "reason": "first model"
     },
     {
-      "at": "2026-12-09T06:46:09+00:00",
+      "at": "2026-12-09T07:08:40+00:00",
       "action": "rejected",
       "model": "m0002",
       "by": "eval",
       "reason": "failed automatic gates"
     },
     {
-      "at": "2026-12-09T06:46:22+00:00",
+      "at": "2026-12-09T07:08:55+00:00",
       "action": "trained",
       "model": "m0003",
       "by": "eval",
       "reason": "passed automatic gates"
     },
     {
-      "at": "2026-12-09T06:46:22+00:00",
+      "at": "2026-12-09T07:08:55+00:00",
       "action": "approved_to_shadow",
       "model": "m0003",
       "by": "eval-admin",
       "reason": "seed change"
     },
     {
-      "at": "2026-12-09T06:46:22+00:00",
+      "at": "2026-12-09T07:08:56+00:00",
       "action": "promoted",
       "model": "m0003",
       "by": "eval-admin",
       "reason": "eval script: end shadow early"
     },
     {
-      "at": "2026-12-09T06:46:22+00:00",
+      "at": "2026-12-09T07:08:56+00:00",
       "action": "rolled_back",
       "model": "m0001",
       "by": "eval-admin",

@@ -126,11 +126,31 @@ No drift alarm was raised on any untouched held-out engine. Shifts smaller than 
 
 **Not tested:** prompt `v2` with a real AI, because there was no API key in the test environment. Its checks were tested against a fake server. Run `python scripts/prompt_eval.py` with a key before switching to `v2`. The learning loop has not run on real repairs: C-MAPSS has none.
 
+## REST API (for a separate web UI)
+
+`mpredict/api.py` serves everything the Streamlit app does over HTTP, so a UI built elsewhere (the PdM Console, built in Floot) can use it. Run it locally with `uvicorn mpredict.api:app --port 8000`, then open `http://localhost:8000/docs`. The contract both sides follow is [`docs/api_contract.md`](docs/api_contract.md); the generated spec is [`docs/openapi.json`](docs/openapi.json) (regenerate with `python scripts/export_openapi.py`).
+
+- **Base path and auth:** everything is under `/v1`. Send `Authorization: Bearer <key>` on every call except `GET /v1/health`, from the console's **server side only**. No CORS headers are sent.
+- **Errors:** every non-2xx response is `{"error": {"code", "message", "details"}}`. Upload and config problems are listed in `details` as `Issue` rows (row, column, code, message, value).
+- **Two keys, two roles, enforced by the API:** `PREDICTOR_OPERATOR_KEY` can read machines and alerts, log inspections, ask for explanations, and log registry events. `PREDICTOR_ADMIN_KEY` can do all of that plus uploads, config, model versions, training jobs and machine types; the operator key gets 403 there. If the admin key is unset, or both keys are the same, every call is refused (503).
+- **AI keys are write-only:** `PUT /v1/config` with `ai_provider: {name, model, base_url, api_key}` stores a key for that provider (`null` removes it). Responses only say `api_key_set`, where it comes from, and when it changed. Any provider works, including open-source models on an OpenAI-compatible server (`openai_compatible` + `base_url`).
+- **Setup order:** `PUT /v1/config` (column mapping in `data_spec`) → `POST /v1/upload?purpose=training` (or `POST /v1/upload/package`) → `POST /v1/models/train` (background; poll `GET /v1/jobs/{id}`) → `POST /v1/models/{id}/promote` → `POST /v1/upload` with the latest readings → `GET /v1/machines`.
+- **Promote** moves a model one step: candidate → 14-day shadow run (or straight to production for the first model) → production. A model that failed a gate gets `409 gates_failed`, except the very first one with `override_failed_gates` and a reason.
+- **Alerts** have ids like `A-12`. One alert stays open per machine until an operator logs it; a second log gets `409 already_logged`. `POST /v1/machines/{id}/log` records a failure on a machine with no alert (`missed_by_model: true`).
+- **Explanations** always return 200. When the AI is off, down, or its text fails the number and case-id checks, a fixed template built from the facts is returned with `fallback_used: true` and the reason in `error`.
+- **Hours:** with a time unit (`sample_unit` hours, minutes...), the warning window and remaining life are in hours; with `cycles` they are null and `warning_window_steps` / `rul_steps` are used. `rul_p10_hours` and `rul_p90_hours` are always null: the model gives no interval yet.
+- **Quarantined sensors:** the first time a sensor is quarantined, a model without it is trained in the background (about 1–2 minutes on the test pumps). Until it is ready the machine's failure risk is withheld and it raises no alert.
+- **Demo:** with `PREDICTOR_DEMO=1` and no site set up, the NASA demo is served (`"source": "demo-cmapss"`). It has cycles, not timestamps, so times and hours are null.
+- **Tests:** `tests/test_console_scenarios.py` runs the console's 25 scenarios against the API.
+
+**Deploying on Render:** `render.yaml` is a Blueprint (Dashboard → New → Blueprint). It uses the Standard plan (2 GB), because serving plus a training run used about 550 MB in tests, more than Starter's 512 MB. It also uses a 1 GB persistent disk at `/var/data` for settings, keys, data and models. A disk limits the service to one instance. Jobs are held in memory, so a restart during training loses the job record; the model version is only written when training finishes.
+
 ## Using your own data
 
 Use **Admin setup → Equipment and model** in the app. From the command line:
 
 1. Export a CSV with one row per machine per reading. Example: `examples/synthetic_pumps.csv` (invented data).
+   The standard upload format, its validator and a 25-machine sample built from public (simulated) data are in [docs/upload_format.md](docs/upload_format.md). Check a file with `python scripts/validate_upload.py <folder>`.
 2. Copy `config/example_pumps.yaml` and map your column names. Then say how failures are recorded:
    - `failed_col`: a column that is 1 on the row where the machine failed. Machines that never failed are treated as censored, not as healthy forever.
    - `run_to_failure: true`: every machine's last row is a failure.

@@ -1,0 +1,37 @@
+# Render Blueprint for the REST API. Nothing is deployed until you create it in your Render account:
+# Dashboard -> New -> Blueprint -> pick this repo. You will be asked for
+# PREDICTOR_ADMIN_KEY and PREDICTOR_OPERATOR_KEY: two different long random strings.
+#
+# Plan: "standard" (2 GB RAM). Serving the demo used ~260 MB and a training run ~280 MB in tests,
+# in the same process, so "starter" (512 MB) is likely to run out of memory while training.
+# A persistent disk needs a paid plan and limits the service to one instance (no zero-downtime deploys).
+services:
+  - type: web
+    name: maintenance-predictor-api
+    runtime: python
+    plan: standard
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      (python scripts/evaluate.py || echo "Demo model not built; PREDICTOR_DEMO will have no data")
+    # One worker: training jobs and the training lock live in this process.
+    startCommand: uvicorn mpredict.api:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /v1/health
+    disk:
+      name: predictor-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PREDICTOR_ADMIN_KEY
+        sync: false   # typed in the Render dashboard; Floot uses it only for admin pages
+      - key: PREDICTOR_OPERATOR_KEY
+        sync: false   # Floot uses it for operator pages; it gets 403 on admin endpoints
+      - key: MP_SITE_DIR
+        value: /var/data/site
+      - key: MP_SETTINGS_FILE
+        value: /var/data/site.yaml
+      - key: MP_SECRETS_FILE
+        value: /var/data/.secrets.env   # AI provider keys set through PUT /config land here
+      - key: PREDICTOR_DEMO
+        value: "1"    # serve the NASA demo until your own equipment is set up; set to 0 to turn off
+      - key: PYTHON_VERSION
+        value: "3.13.1"

@@ -1,0 +1,5 @@
+sensor,unit,description,source_column
+voltage,unknown,"Voltage reading, one value per hour. Unit not stated by the source.",volt
+rotation,unknown,"Rotation reading, one value per hour. Unit not stated by the source.",rotate
+pressure,unknown,"Pressure reading, one value per hour. Unit not stated by the source.",pressure
+vibration,unknown,"Vibration reading, one value per hour. Unit not stated by the source.",vibration
